@@ -25,7 +25,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang lld llvm flex bison m4 perl python3 autoconf automake \
-            libtool pkg-config xz-utils curl git hfsprogs dosfstools
+            libtool pkg-config xz-utils curl git hfsprogs dosfstools \
+            gawk rsync zlib1g-dev libssl-dev
 
       - name: Setup Theos Linux iPhone toolchain & iPhoneOS 16.5 SDK
         run: |
@@ -44,7 +45,13 @@ jobs:
           THEOS: /home/runner/theos
         run: |
           make psyche_defconfig DEVICE=psyche
-          make kernel JOBS=$(nproc)
+          make kernel JOBS=$(nproc) || {
+            echo "=== exporthdrs.log ==="
+            tail -n 100 xnu-deps/exporthdrs.log 2>/dev/null || true
+            echo "=== xnu-build.log ==="
+            tail -n 100 xnu-build.log 2>/dev/null || true
+            exit 1
+          }
           ls -lh hakios-kernel
 
       - name: Build xnuloader (open placeholder identity)
