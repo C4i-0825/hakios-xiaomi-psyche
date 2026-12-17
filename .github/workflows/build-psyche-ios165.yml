@@ -85,14 +85,21 @@ jobs:
           THEOS: /home/runner/theos
         run: |
           source ./xnu-env.sh
-          mkdir -p out/psyche-usb
+          mkdir -p out/psyche-usb out/openssl-inc
+          ln -sfn /usr/include/openssl out/openssl-inc/openssl
+          if [ -d /usr/include/x86_64-linux-gnu/openssl ]; then
+            cp -a /usr/include/openssl out/openssl-inc/openssl-copy
+            cp -a /usr/include/x86_64-linux-gnu/openssl/. out/openssl-inc/openssl-copy/
+            rm -f out/openssl-inc/openssl
+            mv out/openssl-inc/openssl-copy out/openssl-inc/openssl
+          fi
           jb_lib="$PWD/jb/root/var/jb/usr/lib"
           xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
             -O2 -fobjc-arc -I devices/psyche/tools \
             -c devices/psyche/tools/installation-inventory.m \
             -o out/psyche-usb/installation-inventory.o
           xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
-            -O2 -I xnu/files/bsd/dev -I userland/src -I /usr/include \
+            -O2 -I xnu/files/bsd/dev -I userland/src -I out/openssl-inc \
             -framework CoreFoundation -framework Security -framework Foundation \
             -framework MobileCoreServices -framework CoreGraphics -framework ImageIO -lobjc -lresolv \
             "$jb_lib/libssl.3.dylib" "$jb_lib/libcrypto.3.dylib" -Wl,-rpath,/var/jb/usr/lib \
