@@ -1,0 +1,72 @@
+name: Build Xiaomi 12X (psyche) iOS 16.5 Images
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios165:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install unpack & loader dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            7zip clang lld llvm gcc python3 curl zstd jq lz4 hfsprogs
+          7z i | head -n 3
+
+      - name: Download private 12X firmware bundle (fw-gpu, fw-wifi, fw-bluetooth)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download fw-psyche-v1 -p fw-psyche.tar.gz -D /tmp
+          tar -xzf /tmp/fw-psyche.tar.gz
+          ls -la fw-gpu fw-bluetooth fw-wifi/qca6390 | head -n 40
+
+      - name: Download official Apple iOS 16.5 (20F66) IPSW for iPhone X
+        run: |
+          IPSW_URL=$(curl -fsSL https://api.ipsw.me/v4/ipsw/iPhone10,3/20F66 | jq -r '.url')
+          echo "Downloading from official Apple CDN: $IPSW_URL"
+          curl -fL --retry 3 "$IPSW_URL" -o /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+          ls -la /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+
+      - name: Unpack iOS 16.5 IPSW (sysimage/unpack.sh)
+        run: |
+          bash sysimage/unpack.sh /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+          rm -f /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+          df -h
+
+      - name: Build real-identity xnuloader (loader.efi)
+        run: |
+          make loader
+          ls -lh xnuloader/loader.efi
+
+      - name: Build root.apfs and system.apfs (PREBUILT=1 REST=1 SYSTEM=1)
+        run: |
+          (cd userland && PREBUILT=1 REST=1 SYSTEM=1 ./build.sh)
+          ls -lh userland/root.apfs userland/system.apfs
+
+      - name: Compress system.apfs and upload artifacts
+        run: |
+          mkdir -p out-ios165
+          cp xnuloader/loader.efi out-ios165/loader.efi
+          cp userland/root.apfs out-ios165/root.apfs
+          zstd -T0 -3 userland/system.apfs -o out-ios165/system.apfs.zst
+          ls -lh out-ios165/
+
+      - name: Upload private iOS 16.5 image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hakios-psyche-ios165-images
+          path: |
+            out-ios165/loader.efi
+            out-ios165/root.apfs
+            out-ios165/system.apfs.zst
+          if-no-files-found: error
