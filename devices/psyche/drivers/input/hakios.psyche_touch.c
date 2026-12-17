@@ -952,3 +952,10 @@ hakios_psyche_touch_init(void)
 	}
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, hakios_psyche_touch_init);
+
+/* Alias for thyme_mic.c RPMh regulator requests on SM8250-AC */
+int
+umi_rpmh_vreg_enable(const char *resource, unsigned mv)
+{
+	return hakios_munch_vreg(resource, (uint32_t)mv) ? 0 : -1;
+}

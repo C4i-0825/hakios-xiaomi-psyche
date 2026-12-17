@@ -44,13 +44,13 @@ jobs:
           bash tools/mk-mesa.sh
           ls -lh xnu-deps/build/mesa/out/libOSMesa.8.dylib
 
-      - name: Download private 12X firmware bundle v3 (fw-gpu, fw-wifi, fw-bluetooth, fw-audio)
+      - name: Download private 12X firmware bundle v4 (fw-gpu, fw-wifi, fw-bluetooth, fw-audio+cs35l41)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download fw-psyche-v3 -p fw-psyche-v3.tar.gz -D /tmp
-          tar -xzf /tmp/fw-psyche-v3.tar.gz
-          ls -la fw-gpu fw-bluetooth fw-wifi fw-audio | head -n 50
+          gh release download fw-psyche-v4 -p fw-psyche-v4.tar.gz -D /tmp
+          tar -xzf /tmp/fw-psyche-v4.tar.gz
+          ls -la fw-gpu fw-bluetooth fw-wifi fw-audio fw-audio/cs35l41 | head -n 60
 
       - name: Fetch Procursus rootless bootstrap & Sileo (tools/mk-jb.sh)
         run: |

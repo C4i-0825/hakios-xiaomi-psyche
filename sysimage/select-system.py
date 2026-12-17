@@ -58,6 +58,18 @@ SKIP_EXT = ('.weights', '.weights_nonane', '.metallib', '.mov', '.pcm', '.scnz',
 # the layouts of the on-screen keyboard, the emoji, the list of public domain suffixes
 DATA_FRAMEWORKS = tuple(f'System/Library/{name}.framework/' for name in (
     'PrivateFrameworks/TextInputUI', 'PrivateFrameworks/CoreEmoji', 'Frameworks/CFNetwork'))
+MICA_ASSETS = ('System/Library/PrivateFrameworks/WeatherUI.framework/Mica/',)
+METAL_LIB_FRAMEWORKS = (
+    'System/Library/PrivateFrameworks/RenderBox.framework/',
+    'System/Library/PrivateFrameworks/WeatherMaps.framework/',
+    'System/Library/PrivateFrameworks/WeatherUI.framework/',
+)
+COREIMAGE_METALLIBS = (
+    'System/Library/Frameworks/CoreImage.framework/default.metallib',
+    'System/Library/Frameworks/CoreImage.framework/CoreImage.metallib',
+    'System/Library/Frameworks/CoreImage.framework/ci_filters.metallib',
+    'System/Library/Frameworks/CoreImage.framework/ci_stdlib.metallib',
+)
 # never from applications: their sound, video and 3D content
 SKIP_APP_EXT = ('.mov', '.mp4', '.m4a', '.caf', '.wav', '.heic', '.aiff', '.metallib', '.scnz', '.usdz')
 # pictures the user interface is drawn with: small images, and asset catalogs up to this size
@@ -93,7 +105,7 @@ BIG_PROGRAM = 10 << 20           # daemons bigger than this (locationd, lskdd, .
 AUDIO = ('Library/Audio/Plug-Ins/', 'Library/Audio/Tunings/D22/', 'Library/Audio/Tunings/Generic/',
          'System/Library/Audio/UISounds/')
 SKIP_AUDIO = ('System/Library/Audio/UISounds/nano/',)
-KEEP_LANG = ('en', 'Base', 'English', 'en_US', 'en_GB', 'zh_CN', 'zh-Hans', 'zh_Hans', 'zh')
+KEEP_LANG = ('en', 'Base', 'English', 'en_US', 'en_GB', 'zh_CN', 'zh-Hans', 'zh_Hans', 'zh-Hans-CN', 'zh', 'zh-Hant', 'zh_TW', 'zh_HK')
 
 
 def entries(listing):
@@ -147,6 +159,10 @@ def wanted_file(path, size):
         return False
     if path.startswith(AUDIO):
         return not path.startswith(SKIP_AUDIO) and '.espresso.' not in path
+    if path.startswith(MICA_ASSETS) and path.lower().endswith('.heic'):
+        return True
+    if path in COREIMAGE_METALLIBS or (path.startswith(METAL_LIB_FRAMEWORKS) and path.endswith('.metallib')):
+        return True
     if path.startswith(SKIP_PREFIX):
         return False
     if path.startswith('System/Library/Fonts/'):

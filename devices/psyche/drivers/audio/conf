@@ -1,0 +1,11 @@
+# drivers/audio/conf: Xiaomi 12X (psyche) LPASS, CS35L41 speakers and microphone path (ported from thyme).
+
+driver PSYCHE_AUDIO
+	file    bsd/dev/hakios.thyme_adsp.c
+	file    bsd/dev/hakios.thyme_speaker.c
+	file    bsd/dev/hakios.thyme_sound.c
+	file    bsd/dev/hakios.thyme_mic.c
+	file    bsd/dev/hakios.thyme_guard.c
+	help    the Xiaomi 12X audio DSP, CS35L41 speaker amplifiers,
+	help    TDM/MI2S stream, guard and microphone path (adsp=1 adsp_umi=1 sound=4 mic=4).
+	help    Needs fw-audio/ (adsp.* and cs35l41/) from the phone.

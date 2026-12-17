@@ -570,6 +570,12 @@ if [ -n "$ADSP" ] && [ -f ../fw-audio/adsp.mdt ]; then
 	# (the POCO F4's amplifiers' configuration, /vendor/firmware/tfa98xx.cnt: devices/munch/drivers/audio/hakios.munch_amp.c)
 	[ -f ../fw-audio/tfa98xx.cnt ] && install -m 0644 ../fw-audio/tfa98xx.cnt root/fw/
 fi
+if [ -d ../fw-audio/cs35l41 ]; then
+	mkdir -p root/fw/cs35l41
+	for f in ../fw-audio/cs35l41/cs35l41-dsp1-spk-prot* ../fw-audio/cs35l41/cs35l41_cal*.bin; do
+		[ -f "$f" ] && cp "$f" root/fw/cs35l41/
+	done
+fi
 # Firmware that is not there is otherwise silent at build time and speaks only much later, deep in a
 # device log -- "adreno: THE GPU IS NOT STARTED: the small image has no fw/a660_gmu.bin" cost a phone
 # slot on 19 October 2026. It is the vendor's and never in the repository, so a copy made with bare
@@ -775,6 +781,12 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	if [ -f ../fw-audio/tfa98xx.cnt ]; then
 		mkdir -p sysroot/fw
 		cp ../fw-audio/tfa98xx.cnt sysroot/fw/
+	fi
+	if [ -d ../fw-audio/cs35l41 ]; then
+		mkdir -p sysroot/fw/cs35l41
+		for f in ../fw-audio/cs35l41/cs35l41-dsp1-spk-prot* ../fw-audio/cs35l41/cs35l41_cal*.bin; do
+			[ -f "$f" ] && cp "$f" sysroot/fw/cs35l41/
+		done
 	fi
 	# the package manager's prefix, when tools/mk-jb.sh has fetched one: the Procursus bootstrap with
 	# Sileo in it, as /jb. It cannot live at /var/jb in the image -- /private/var is a memory

@@ -1,0 +1,5 @@
+# Xiaomi 12X (psyche) USB peripheral controller (ported from thyme).
+driver PSYCHE_USB
+	file    bsd/dev/hakios.thyme_usb.c
+	file    bsd/dev/hakios.thyme_usbmux.c
+	help    RAM Boot USB 2.0 device-mode probe, Apple usbmux and i4Tools support (usb_gadget=1/2/3).
