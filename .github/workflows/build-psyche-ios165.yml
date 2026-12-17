@@ -68,7 +68,7 @@ jobs:
           xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
             -O2 -I devices/psyche/tools -I xnu/files/bsd/dev -I userland/src -I out/openssl-inc \
             -framework CoreFoundation -framework Security -framework Foundation \
-            -framework MobileCoreServices -framework CoreGraphics -framework ImageIO -lobjc -lresolv \
+            -framework MobileCoreServices -framework CoreGraphics -framework ImageIO -lobjc -lresolv -lz \
             "$jb_lib/libssl.3.dylib" "$jb_lib/libcrypto.3.dylib" -Wl,-rpath,/var/jb/usr/lib \
             -o out/psyche-usb/lockdown-usb \
             devices/psyche/tools/lockdown-usb.c \
