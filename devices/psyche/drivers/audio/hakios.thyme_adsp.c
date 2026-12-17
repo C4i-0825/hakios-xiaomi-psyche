@@ -985,7 +985,7 @@ step_survey(void)
 
 /* ---- step 2: the firmware -------------------------------------------------------------------------- */
 
-#define HAKIOS_ADSP_MEMORY     0x91700000u     /* THYME: reserved-memory pil_adsp_region@91700000 */
+#define HAKIOS_ADSP_MEMORY     0x89500000u     /* Xiaomi 12X (psyche): adsp.mdt PT_LOAD base 0x89500000, 0x2500000 bytes */
 #define HAKIOS_ADSP_SIZE       0x02500000u
 #define UMI_ADSP_MEMORY         0x8bb00000u     /* Mi 10: reserved-memory pil_adsp_region@8bb00000 */
 #define UMI_ADSP_SIZE           0x02500000u
