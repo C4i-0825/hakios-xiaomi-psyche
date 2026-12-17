@@ -2964,9 +2964,10 @@ choose_window(const struct payload_info *pi)
  * written to the log partition. Returns 0 if the kernel could not be started.
  */
 static int starts_with(const char *s, const char *prefix);
+static void usb_stop_for_handoff(void);
 
 static int
-run_kernel(int have_checkpoint, uint64_t checkpoint)
+run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 {
 	static uint8_t map_buf[65536];
 	uint64_t map_size, map_key, desc_size;
@@ -3402,6 +3403,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	/* what MobileGestalt answers "main screen scale" from: 3 device pixels per point */
 	dt_prop_u32(&w, "display-scale", 3);
 	dt_prop_u32(&w, "display-rotation", 0);
+	if (usb_handoff) {
+		dt_prop_u32(&w, "hakios-usb-handoff", 1);
+	}
 	/* how the kernel is to ask the firmware for more cores (PSCI) */
 	dt_prop_str(&w, "psci-method", plat->psci_hvc ? "hvc" : "smc");
 	/* the time now, by the firmware's clock (the kernel has no real-time clock driver) */
@@ -3620,6 +3624,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 	print("jumping to %x\n", entry_va + slide);
 	flush_log();
+	if (usb_handoff) {
+		usb_stop_for_handoff();
+	}
 	screen_quiet_before_run = screen_quiet;
 	screen_quiet = 1;               /* the screen is the kernel's now; the log still takes every line */
 	/* From here on the kernel feeds the watchdog (boot-arg hv_wdt_pet, see loader_return.c in XNU). */
@@ -3901,6 +3908,29 @@ usb_wait(uint8_t endpoint)
 
 static int usb_rx_queued;       /* usb_poll_command() has left the receive for the next command with the controller */
 
+static void
+usb_stop_for_handoff(void)
+{
+	if (USB == NULL) {
+		return;
+	}
+	efi_status status = USB->free_transfer_buffer(usb_tx_buf);
+	if (!EFI_ERROR(status)) {
+		status = USB->free_transfer_buffer(usb_rx_buf);
+	}
+	if (!EFI_ERROR(status)) {
+		status = USB->stop();
+	}
+	if (EFI_ERROR(status)) {
+		print("usb: firmware device stop failed %x; resetting\n", status);
+		reboot();
+	}
+	USB = NULL;
+	usb_tx_buf = usb_rx_buf = NULL;
+	usb_connected = usb_rx_queued = 0;
+	print("usb: firmware device stopped for kernel handoff\n");
+}
+
 static int64_t
 usb_rx(uint8_t *buf, uint64_t len)
 {
@@ -4137,7 +4167,8 @@ fb_command(char *cmd)
 			fb_reply(ok ? "OKAY" : "FAIL", ok ? "APFS header and last block verified" : "storage mapping or APFS read failed");
 		} else if (starts_with(cmd, "oem run") || starts_with(cmd, "oem selftest")) {
 			int selftest = starts_with(cmd, "oem selftest");
-			const char *arg = cmd + 7;
+			int usb_handoff = starts_with(cmd, "oem run-no-usb");
+			const char *arg = cmd + (usb_handoff ? 14 : 7);
 			while (*arg == ' ') {
 				arg++;
 			}
@@ -4148,9 +4179,12 @@ fb_command(char *cmd)
 			fb_reply("OKAY", "");
 			log_len = 0;
 			print("== XNULOADER run (usb) ==\n");
-			if (!run_kernel(have_cp, cp)) {
+			if (!run_kernel(have_cp, cp, usb_handoff)) {
 				set_result("not-started", 0, 0);
 				compose_logs(NULL, 0);
+			}
+			if (usb_handoff && USB == NULL) {
+				reboot();
 			}
 		} else if (starts_with(cmd, "oem hang")) {
 			fb_reply("OKAY", "watchdog test: not petting any more");
@@ -4554,7 +4588,7 @@ efi_main(efi_handle image, efi_system_table *st)
 
 	/* One-shot mode: run the kernel that came with the image, then reset. */
 	if (have_payload) {
-		run_kernel(0, 0);
+		run_kernel(0, 0, 0);
 	}
 	reboot();
 	return 0;
