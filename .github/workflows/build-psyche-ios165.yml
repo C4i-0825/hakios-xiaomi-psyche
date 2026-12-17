@@ -42,43 +42,10 @@ jobs:
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
           THEOS="$HOME/theos" xnu-deps/setup.sh --stage1
 
-      - name: Build Mesa OpenGL ES (Adreno 650 freedreno)
-        env:
-          THEOS: /home/runner/theos
-        run: |
-          bash tools/mk-mesa.sh
-          ls -lh xnu-deps/build/mesa/out/libOSMesa.8.dylib
-
-      - name: Download private 12X firmware bundle v4 (fw-gpu, fw-wifi, fw-bluetooth, fw-audio+cs35l41)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release download fw-psyche-v4 -p fw-psyche-v4.tar.gz -D /tmp
-          tar -xzf /tmp/fw-psyche-v4.tar.gz
-          ls -la fw-gpu fw-bluetooth fw-wifi fw-audio fw-audio/cs35l41 | head -n 60
-
       - name: Fetch Procursus rootless bootstrap & Sileo (tools/mk-jb.sh)
         run: |
           bash tools/mk-jb.sh
           ls -la jb/root/var/jb/Applications/Sileo.app
-
-      - name: Download official Apple iOS 16.5 (20F66) IPSW for iPhone X
-        run: |
-          IPSW_URL=$(curl -fsSL https://api.ipsw.me/v4/ipsw/iPhone10,3/20F66 | jq -r '.url')
-          echo "Downloading from official Apple CDN: $IPSW_URL"
-          curl -fL --retry 3 "$IPSW_URL" -o /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
-          ls -la /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
-
-      - name: Unpack iOS 16.5 IPSW (sysimage/unpack.sh)
-        run: |
-          bash sysimage/unpack.sh /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
-          rm -f /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
-          df -h
-
-      - name: Build real-identity xnuloader (loader.efi)
-        run: |
-          make loader
-          ls -lh xnuloader/loader.efi
 
       - name: Compile lockdown-usb (Apple usbmux / i4Tools daemon)
         env:
@@ -112,6 +79,43 @@ jobs:
             devices/psyche/tools/syslog-kmsg.c \
             out/psyche-usb/installation-inventory.o
           ls -lh out/psyche-usb/lockdown-usb
+
+      - name: Build Mesa OpenGL ES (Adreno 650 freedreno)
+        env:
+          THEOS: /home/runner/theos
+        run: |
+          for try in 1 2 3; do
+            bash tools/mk-mesa.sh && break
+            echo "mk-mesa.sh failed on try $try, retrying..."
+            sleep 5
+          done
+          ls -lh xnu-deps/build/mesa/out/libOSMesa.8.dylib
+
+      - name: Download private 12X firmware bundle v4 (fw-gpu, fw-wifi, fw-bluetooth, fw-audio+cs35l41)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download fw-psyche-v4 -p fw-psyche-v4.tar.gz -D /tmp
+          tar -xzf /tmp/fw-psyche-v4.tar.gz
+          ls -la fw-gpu fw-bluetooth fw-wifi fw-audio fw-audio/cs35l41 | head -n 60
+
+      - name: Download official Apple iOS 16.5 (20F66) IPSW for iPhone X
+        run: |
+          IPSW_URL=$(curl -fsSL https://api.ipsw.me/v4/ipsw/iPhone10,3/20F66 | jq -r '.url')
+          echo "Downloading from official Apple CDN: $IPSW_URL"
+          curl -fL --retry 3 "$IPSW_URL" -o /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+          ls -la /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+
+      - name: Unpack iOS 16.5 IPSW (sysimage/unpack.sh)
+        run: |
+          bash sysimage/unpack.sh /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+          rm -f /tmp/iPhone10,3,iPhone10,6_16.5_20F66_Restore.ipsw
+          df -h
+
+      - name: Build real-identity xnuloader (loader.efi)
+        run: |
+          make loader
+          ls -lh xnuloader/loader.efi
 
       - name: Build root.apfs (and system.apfs when root_only is false)
         env:
