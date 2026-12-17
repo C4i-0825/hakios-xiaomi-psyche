@@ -36,6 +36,23 @@
 #include <sys/systm.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+extern bool hakios_pm8150b_fg(uint8_t *msoc, uint16_t *vbatt_raw, uint16_t *ibatt_raw, uint16_t *temp_raw);
+extern void loader_log_putc(char c);
+
+static void
+bat_say(const char *fmt, ...)
+{
+	char line[256];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
+	for (const char *p = line; *p; p++) {
+		loader_log_putc(*p);
+	}
+	printf("%s", line);
+}
 
 static vm_offset_t tile_south;
 
@@ -287,9 +304,69 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 
 		reads++;
 		if (!gauge_sample(v) || v[0] > 100) {
-			failures++;
-			if (failures <= 3 || failures % 30 == 0) {
-				printf("battery: munch: the gauge did not answer (%llu of %llu reads failed)\n", failures, reads);
+			uint8_t msoc = 0, input = 0, port = 0, state = 0;
+			uint16_t vbatt_raw = 0, ibatt_raw = 0, temp_raw = 0;
+
+			if (hakios_pm8150b_fg(&msoc, &vbatt_raw, &ibatt_raw, &temp_raw)) {
+				struct hakios_battery_state b;
+				unsigned pct = msoc >= 255 ? 100 : (msoc == 0 ? 0 : ((msoc - 1u) * 98u + 126u) / 253u + 1u);
+				int32_t vbatt_uv = (int32_t)(((uint64_t)vbatt_raw * 122070ULL) / 1000ULL);
+				int32_t iraw = (int32_t)(ibatt_raw & 0x7fffu);
+				int32_t traw = (int32_t)(temp_raw & 0x3ffu);
+				int32_t ibatt_ua, temp_c100;
+				bool pmic;
+
+				if (ibatt_raw & 0x8000u) {
+					iraw -= 0x8000;
+				}
+				if (temp_raw & 0x200u) {
+					traw -= 0x400;
+				}
+				/* PM8150B IBATT is positive while discharging; flip sign for HakiOS (>0 charging) */
+				ibatt_ua = -(int32_t)(((int64_t)iraw * 488281LL) / 1000LL);
+				temp_c100 = traw * 25;
+
+				bzero(&b, sizeof(b));
+				b.size = sizeof(b);
+				b.percent_hundredths = (int32_t)(pct * 100u);
+				b.voltage_uv = vbatt_uv;
+				b.current_ua = ibatt_ua;
+				b.temperature_hundredths = temp_c100;
+				b.present = 1;
+				b.design_uah = 4500000;
+				b.full_uah = 4500000;
+				b.charge_uah = (int32_t)((4500000ULL * pct) / 100ULL);
+				if (charge_keep) {
+					hakios_munch_charger_keep();
+				}
+				pmic = hakios_munch_charger(&input, &port, &state);
+				if (pmic) {
+					state &= 7;
+					b.external = (input & USBIN_PLUGIN) != 0;
+					b.status = !b.external ? 2 : state == CHARGER_TERMINATED || pct >= 100 ? 4 :
+					    state >= CHARGER_TRICKLE && state <= CHARGER_TAPER ? 1 : 3;
+					b.usb_type = !b.external ? 0 : port & (PORT_DCP | PORT_QC2 | PORT_QC3) ? 2 :
+					    port & PORT_CDP ? 3 : port & PORT_SDP ? 1 : 5;
+					b.usb_voltage_uv = b.external ? 5000000 : 0;
+					b.usb_current_ua = !b.external ? 0 : b.usb_type == 1 ? 500000 : 1500000;
+				} else {
+					b.external = ibatt_ua > 0;
+					b.status = b.external ? (pct >= 100 ? 4 : 1) : 2;
+				}
+				if (tick == 0 || tick % 30 == 0) {
+					bat_say("battery: pm8150b-fg: %u%% (raw %u), %d mV, %d mA, %d.%02d C, ext=%d status=%d\n",
+					    pct, msoc, vbatt_uv / 1000, ibatt_ua / 1000,
+					    temp_c100 / 100, (temp_c100 < 0 ? -temp_c100 : temp_c100) % 100,
+					    b.external, b.status);
+				}
+				hakios_battery_report(&b);
+				battery_guard(pct, ibatt_ua / 1000);
+			} else {
+				failures++;
+				if (failures <= 3 || failures % 30 == 0) {
+					bat_say("battery: munch: neither bq27z561 nor pm8150b-fg answered (%llu of %llu reads failed)\n",
+					    failures, reads);
+				}
 			}
 		} else {
 			struct hakios_battery_state b;

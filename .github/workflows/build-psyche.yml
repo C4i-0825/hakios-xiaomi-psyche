@@ -40,11 +40,14 @@ jobs:
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
           ls -la "$HOME/theos/toolchain/linux/iphone/bin" "$HOME/theos/sdks/iPhoneOS16.5.sdk"
 
-      - name: Build psyche XNU kernel
+      - name: Build psyche XNU kernel (with ath11k Wi-Fi)
         env:
           THEOS: /home/runner/theos
         run: |
           make psyche_defconfig DEVICE=psyche
+          [ -d xnu-src/xnu-8796.121.2 ] || xnu/apply.sh
+          [ -e xnu-deps/host/bin/ld64 ] || xnu-deps/setup.sh
+          bash tools/mk-ath11k.sh
           make kernel JOBS=$(nproc) || {
             echo "=== exporthdrs.log ==="
             tail -n 100 xnu-deps/exporthdrs.log 2>/dev/null || true
@@ -52,7 +55,7 @@ jobs:
             tail -n 100 xnu-build.log 2>/dev/null || true
             exit 1
           }
-          ls -lh hakios-kernel
+          ls -lh hakios-kernel xnu-deps/build/ath11k/out/ath11k.o
 
       - name: Build xnuloader (open placeholder identity)
         run: |

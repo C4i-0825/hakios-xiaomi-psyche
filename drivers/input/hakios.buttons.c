@@ -572,6 +572,57 @@ hakios_munch_charger(uint8_t *input_status, uint8_t *port_kind, uint8_t *charger
 }
 
 /*
+ * PM8150B gen4 fuel gauge (slave 2, PPIDs 0x240 fg-batt-soc and 0x241 fg-batt-info), read only:
+ * fallback for SM8250 phones without a bq27z561 on GPIO 48/49 (e.g. Xiaomi 12X psyche).
+ */
+static struct peripheral fg_soc = { .name = "the PM8150B's fuel gauge SOC", .id = 0x240 };
+static struct peripheral fg_info = { .name = "the PM8150B's fuel gauge info", .id = 0x241 };
+
+bool
+hakios_pm8150b_fg(uint8_t *msoc, uint16_t *vbatt_raw, uint16_t *ibatt_raw, uint16_t *temp_raw)
+{
+	static bool tried, usable;
+	uint8_t vbuf[4], tbuf[2];
+
+	if (!hakios_soc_is("sm8250")) {
+		return false;
+	}
+	if (!tried) {
+		uint32_t version, channels;
+
+		tried = true;
+		if (arb_core == 0 || arb_cnfg == 0 || arb_observer == 0) {
+			arb_core = ml_io_map(ARB_CORE_PHYS, ARB_CORE_SIZE);
+			arb_cnfg = ml_io_map(ARB_CNFG_PHYS, ARB_CNFG_SIZE);
+			arb_observer = ml_io_map(ARB_OBSERVER_PHYS, ARB_OBSERVER_SIZE);
+		}
+		version = rd(arb_core + ARB_VERSION);
+		channels = rd(arb_core + ARB_FEATURES) & 0x7ff;
+		if (version < ARB_VERSION_5 || version >= ARB_VERSION_7) {
+			return false;
+		}
+		if (channels == 0 || channels > ARB_MAX_CHANNELS) {
+			channels = ARB_MAX_CHANNELS;
+		}
+		find_channel(&fg_soc, channels);
+		find_channel(&fg_info, channels);
+		usable = fg_soc.found && fg_info.found;
+	}
+	if (!usable) {
+		return false;
+	}
+	if (spmi_read(&fg_soc, 0x09, msoc, 1) != NULL ||
+	    spmi_read(&fg_info, 0xa0, vbuf, 4) != NULL ||
+	    spmi_read(&fg_info, 0x50, tbuf, 2) != NULL) {
+		return false;
+	}
+	*vbatt_raw = (uint16_t)(vbuf[0] | (vbuf[1] << 8));
+	*ibatt_raw = (uint16_t)(vbuf[2] | (vbuf[3] << 8));
+	*temp_raw = (uint16_t)(tbuf[0] | (tbuf[1] << 8));
+	return true;
+}
+
+/*
  * boot-arg munch_charger_look=1, for the fuel gauge's driver once: the PM8150B's charger blocks (Android's smb5-reg.h: CHGR
  * 0x10, DCDC 0x11, BATIF 0x12, USBIN 0x13, DCIN 0x14, TYPEC 0x15, MISC 0x16 of slave 2), each block's channel and the
  * system that may write through it, and its 256 registers, READ only. Why the phone charges slowly here is in them: the

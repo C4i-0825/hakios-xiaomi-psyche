@@ -1906,7 +1906,9 @@ block_tables(void)
 static int
 block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const struct loader_block_part *bp)
 {
-	static const efi_guid type = BLOCK_DARWIN_TYPE;
+	static const efi_guid type_apfs = BLOCK_DARWIN_TYPE;
+	static const efi_guid type_linux = { 0x0fc63daf, 0x8483, 0x4772, { 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4 } };
+	static const efi_guid type_basic = { 0xebd0a0a2, 0xb9e5, 0x4433, { 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7 } };
 	const uint8_t *u = (const uint8_t *)&info->unique_guid;
 	static const char name[] = "darwin";
 	const char *why = NULL;
@@ -1916,8 +1918,10 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
 			return 0;               /* another partition: nothing to say about it */
 		}
 	}
-	if (memcmp(&info->type_guid, &type, sizeof(type)) != 0) {
-		why = "its type GUID is not the one it had";
+	if (memcmp(&info->type_guid, &type_apfs, sizeof(type_apfs)) != 0 &&
+	    memcmp(&info->type_guid, &type_linux, sizeof(type_linux)) != 0 &&
+	    memcmp(&info->type_guid, &type_basic, sizeof(type_basic)) != 0) {
+		why = "its type GUID is not APFS/Linux/BasicData";
 	} else if (bp->unit != 0) {
 		/* the first unit UEFI lists: this firmware's device paths say no logical unit number
 		 * (device_path_print finds no 3.19 node), so bp->lun is 0xff for every unit */

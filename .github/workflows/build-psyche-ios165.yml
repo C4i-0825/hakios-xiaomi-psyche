@@ -15,20 +15,42 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h
 
-      - name: Install unpack & loader dependencies
+      - name: Install unpack, Mesa GL, and loader dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            7zip clang lld llvm gcc python3 curl zstd jq lz4 hfsprogs
+            7zip clang lld llvm gcc g++ python3 python3-venv python3-pip \
+            meson ninja-build flex bison m4 perl autoconf automake libtool \
+            pkg-config xz-utils curl zstd jq lz4 hfsprogs gawk rsync \
+            zlib1g-dev libssl-dev uuid-dev
           7z i | head -n 3
 
-      - name: Download private 12X firmware bundle (fw-gpu, fw-wifi, fw-bluetooth)
+      - name: Setup Theos Linux iPhone toolchain & iPhoneOS 16.5 SDK
+        run: |
+          mkdir -p "$HOME/theos/toolchain/linux/iphone" "$HOME/theos/sdks" /tmp/tc
+          curl -fsSL "https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz" -o /tmp/toolchain.tar.xz
+          tar -xf /tmp/toolchain.tar.xz -C /tmp/tc
+          TC_BIN=$(find /tmp/tc -type f -name 'ld64' -o -name 'clang' | head -n1)
+          TC_ROOT=$(dirname "$(dirname "$TC_BIN")")
+          cp -a "$TC_ROOT"/. "$HOME/theos/toolchain/linux/iphone/"
+          curl -fsSL "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
+          tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
+          THEOS="$HOME/theos" xnu-deps/setup.sh --stage1
+
+      - name: Build Mesa OpenGL ES (Adreno 650 freedreno)
+        env:
+          THEOS: /home/runner/theos
+        run: |
+          bash tools/mk-mesa.sh
+          ls -lh xnu-deps/build/mesa/out/libOSMesa.8.dylib
+
+      - name: Download private 12X firmware bundle v2 (fw-gpu, fw-wifi, fw-bluetooth)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download fw-psyche-v1 -p fw-psyche.tar.gz -D /tmp
-          tar -xzf /tmp/fw-psyche.tar.gz
-          ls -la fw-gpu fw-bluetooth fw-wifi/qca6390 | head -n 40
+          gh release download fw-psyche-v2 -p fw-psyche-v2.tar.gz -D /tmp
+          tar -xzf /tmp/fw-psyche-v2.tar.gz
+          ls -la fw-gpu fw-bluetooth fw-wifi
 
       - name: Download official Apple iOS 16.5 (20F66) IPSW for iPhone X
         run: |
@@ -48,9 +70,11 @@ jobs:
           make loader
           ls -lh xnuloader/loader.efi
 
-      - name: Build root.apfs and system.apfs (PREBUILT=1 REST=1 SYSTEM=1)
+      - name: Build root.apfs and system.apfs (GL=1 REST=1 SYSTEM=1)
+        env:
+          THEOS: /home/runner/theos
         run: |
-          (cd userland && PREBUILT=1 REST=1 SYSTEM=1 ./build.sh)
+          (cd userland && GL=1 REST=1 SYSTEM=1 ./build.sh)
           ls -lh userland/root.apfs userland/system.apfs
 
       - name: Compress system.apfs and upload artifacts
@@ -61,10 +85,10 @@ jobs:
           zstd -T0 -3 userland/system.apfs -o out-ios165/system.apfs.zst
           ls -lh out-ios165/
 
-      - name: Upload private iOS 16.5 image artifacts
+      - name: Upload private iOS 16.5 GL+WiFi image artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: hakios-psyche-ios165-images
+          name: hakios-psyche-ios165-gl-wifi
           path: |
             out-ios165/loader.efi
             out-ios165/root.apfs
