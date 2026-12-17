@@ -957,5 +957,5 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, hakios_psyche_touch_init);
 int
 umi_rpmh_vreg_enable(const char *resource, unsigned mv)
 {
-	return hakios_munch_vreg(resource, (uint32_t)mv) ? 0 : -1;
+	return hakios_munch_vreg(resource, (uint32_t)mv, true, VRM_MODE_LDO_HPM) ? 0 : -1;
 }
