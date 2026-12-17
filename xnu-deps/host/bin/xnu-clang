@@ -5,13 +5,20 @@
 #  - links with the cctools ld64
 HB="$(cd "$(dirname "$0")" && pwd)"
 case "$(basename "$0")" in *++) drv=clang++; extra=(-fno-use-cxa-atexit);; *) drv=clang; extra=();; esac
+CLANG_MAJOR=$(/usr/bin/$drv --version | sed -nE 's/.*clang version ([0-9]+).*/\1/p' | head -n1)
 args=()
 for a in "$@"; do
   case "$a" in
-    # upstream clang 14 rejects -ftrivial-auto-var-init=zero without this flag: keep it
-    -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang) args+=("$a");;
+    # clang < 16 requires this flag for -ftrivial-auto-var-init=zero; clang >= 16 removed it
+    -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang)
+      [ "${CLANG_MAJOR:-0}" -lt 16 ] && args+=("$a") ;;
     -fapple-kext-vtable-verify|-Wno-vla-cxx-extension) ;;
-    -ftrivial-auto-var-init=zero) args+=("$a" -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang);;
+    -ftrivial-auto-var-init=zero)
+      if [ "${CLANG_MAJOR:-0}" -lt 16 ]; then
+        args+=("$a" -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang)
+      else
+        args+=("$a")
+      fi ;;
     -Werror|-Werror=*|-Weverything|-pedantic-errors) ;;
     *) args+=("$a");;
   esac
