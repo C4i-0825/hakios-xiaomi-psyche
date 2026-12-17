@@ -1579,7 +1579,7 @@ umi_cs35l41_preload(uint8_t address, bool (*cancelled)(void))
 			uint32_t type = coeff[p + 2] | (uint32_t)coeff[p + 3] << 8;
 			uint32_t id = umi_le32(coeff + p + 4), length = umi_le32(coeff + p + 16), reg = 0;
 			if (length > coeff_size - p - 20) return false;
-			if (type != 0xfe00 && type != 0xff00) {
+			if (type < 0xf000) {
 				uint32_t a;
 				for (a = 0; a <= algorithms && alg[a].id != id; a++) {}
 				if (a > algorithms) {
