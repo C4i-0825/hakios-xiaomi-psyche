@@ -1550,10 +1550,17 @@ umi_cs35l41_preload(uint8_t address, bool (*cancelled)(void))
 		if (!umi_cs35l41_bytes(address, 0x02800028 + i * 24, entry, sizeof(entry), false)) return false;
 		alg[i + 1] = (struct umi_cs_algorithm){ umi_be32(entry), umi_be32(entry + 8), umi_be32(entry + 16) };
 	}
-	if (umi_runtime_preparing && (fw_id != 0x400a4 || umi_be32(header + 16) != 0x300 ||
-	    algorithms != 1 || alg[1].id != 0xcd)) {
-		say("umi-audio: amp %#x protection firmware is not the validated UMI revision\n", address);
-		return false;
+	if (umi_runtime_preparing) {
+		bool has_cspl = false;
+		for (uint32_t i = 1; i <= algorithms; i++) {
+			if (alg[i].id == 0xcd) has_cspl = true;
+		}
+		say("umi-audio: amp %#x HALO fw_id=%#x rev=%#x algs=%u has_cspl=%u\n",
+		    address, fw_id, umi_be32(header + 16), algorithms, has_cspl ? 1u : 0u);
+		if (fw_id != 0x400a4 || !has_cspl) {
+			say("umi-audio: amp %#x protection firmware missing CSPL (0xcd)\n", address);
+			return false;
+		}
 	}
 	for (uint32_t i = 0; i <= algorithms; i++) {
 		if (alg[i].xm > 4082 || alg[i].ym > 2046) return false;
