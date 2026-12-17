@@ -165,3 +165,17 @@ void hakios_torch_quiesce(void) {}
 void hakios_camera_init(void) {}
 void hakios_camera_quiesce(void) {}
 #endif
+
+#ifndef HAKIOS_MUNCH_MODEM
+void hakios_munch_modem_quiesce(void) {}
+#endif
+
+#ifndef HAKIOS_MUNCH_TORCH
+void hakios_munch_torch_stop(void) {}
+#endif
+
+#ifndef HAKIOS_MUNCH_SLPI
+void hakios_slpi_init(void) {}
+void hakios_slpi_stop(void) {}
+void hakios_slpi_quiesce(void) {}
+#endif
