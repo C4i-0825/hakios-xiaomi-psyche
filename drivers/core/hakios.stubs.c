@@ -181,11 +181,11 @@ void hakios_slpi_quiesce(void) {}
 #endif
 
 #ifndef HAKIOS_BATTGUARD
-void hakios_battery_guard_state(int *a, int *b, int *c, int *d)
+void hakios_battery_guard_state(int *soc, int *present, int *charger, int *charging)
 {
-	if (a) *a = 0;
-	if (b) *b = 0;
-	if (c) *c = 0;
-	if (d) *d = 0;
+	if (soc) *soc = 100;
+	if (present) *present = 1;
+	if (charger) *charger = 1;
+	if (charging) *charging = 1;
 }
 #endif
