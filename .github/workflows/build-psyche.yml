@@ -26,7 +26,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang lld llvm flex bison m4 perl python3 autoconf automake \
             libtool pkg-config xz-utils curl git hfsprogs dosfstools \
-            gawk rsync zlib1g-dev libssl-dev
+            gawk rsync zlib1g-dev libssl-dev uuid-dev
 
       - name: Setup Theos Linux iPhone toolchain & iPhoneOS 16.5 SDK
         run: |
