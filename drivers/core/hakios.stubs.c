@@ -179,3 +179,13 @@ void hakios_slpi_init(void) {}
 void hakios_slpi_stop(void) {}
 void hakios_slpi_quiesce(void) {}
 #endif
+
+#ifndef HAKIOS_BATTGUARD
+void hakios_battery_guard_state(int *a, int *b, int *c, int *d)
+{
+	if (a) *a = 0;
+	if (b) *b = 0;
+	if (c) *c = 0;
+	if (d) *d = 0;
+}
+#endif
