@@ -2,6 +2,11 @@ name: Build Xiaomi 12X (psyche) iOS 16.5 Images
 
 on:
   workflow_dispatch:
+    inputs:
+      root_only:
+        description: "Build only 7MB root.apfs + loader.efi (fast, skips 2.5GB system.apfs)"
+        type: boolean
+        default: false
 
 jobs:
   build-ios165:
@@ -75,22 +80,70 @@ jobs:
           make loader
           ls -lh xnuloader/loader.efi
 
-      - name: Build root.apfs and system.apfs (JB=1 GL=1 REST=1 SYSTEM=1)
+      - name: Compile lockdown-usb (Apple usbmux / i4Tools daemon)
         env:
           THEOS: /home/runner/theos
         run: |
-          (cd userland && JB=1 GL=1 REST=1 SYSTEM=1 ./build.sh)
-          ls -lh userland/root.apfs userland/system.apfs
+          source ./xnu-env.sh
+          mkdir -p out/psyche-usb
+          jb_lib="$PWD/jb/root/var/jb/usr/lib"
+          xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+            -O2 -fobjc-arc -I devices/psyche/tools \
+            -c devices/psyche/tools/installation-inventory.m \
+            -o out/psyche-usb/installation-inventory.o
+          xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+            -O2 -I xnu/files/bsd/dev -I userland/src -I /usr/include \
+            -framework CoreFoundation -framework Security -framework Foundation \
+            -framework MobileCoreServices -framework CoreGraphics -framework ImageIO -lobjc -lresolv \
+            "$jb_lib/libssl.3.dylib" "$jb_lib/libcrypto.3.dylib" -Wl,-rpath,/var/jb/usr/lib \
+            -o out/psyche-usb/lockdown-usb \
+            devices/psyche/tools/lockdown-usb.c \
+            devices/psyche/tools/lockdown-pairing.c \
+            devices/psyche/tools/lockdown-tls.c \
+            devices/psyche/tools/afc-ram.c \
+            devices/psyche/tools/screenshot-link.c \
+            devices/psyche/tools/syslog-kmsg.c \
+            out/psyche-usb/installation-inventory.o
+          ls -lh out/psyche-usb/lockdown-usb
 
-      - name: Compress system.apfs and upload artifacts
+      - name: Build root.apfs (and system.apfs when root_only is false)
+        env:
+          THEOS: /home/runner/theos
         run: |
-          mkdir -p out-ios165
-          cp xnuloader/loader.efi out-ios165/loader.efi
-          cp userland/root.apfs out-ios165/root.apfs
-          zstd -T0 -3 userland/system.apfs -o out-ios165/system.apfs.zst
-          ls -lh out-ios165/
+          if [ "${{ inputs.root_only }}" = "true" ]; then
+            touch userland/system.apfs
+            (cd userland && JB=1 GL=1 REST=1 EXTRA="$PWD/../out/psyche-usb/lockdown-usb" ./build.sh)
+            ls -lh userland/root.apfs
+          else
+            (cd userland && JB=1 GL=1 REST=1 SYSTEM=1 EXTRA="$PWD/../out/psyche-usb/lockdown-usb" ./build.sh)
+            ls -lh userland/root.apfs userland/system.apfs
+          fi
+
+      - name: Stage artifacts
+        run: |
+          mkdir -p out-root out-ios165
+          cp xnuloader/loader.efi out-root/loader.efi
+          cp userland/root.apfs out-root/root.apfs
+          cp out/psyche-usb/lockdown-usb out-root/lockdown-usb
+          ls -lh out-root/
+          if [ "${{ inputs.root_only }}" != "true" ]; then
+            cp xnuloader/loader.efi out-ios165/loader.efi
+            cp userland/root.apfs out-ios165/root.apfs
+            zstd -T0 -3 userland/system.apfs -o out-ios165/system.apfs.zst
+            ls -lh out-ios165/
+          fi
+
+      - name: Upload 7MB root.apfs + loader.efi + lockdown-usb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hakios-psyche-root-apfs
+          path: |
+            out-root/loader.efi
+            out-root/root.apfs
+            out-root/lockdown-usb
 
       - name: Upload private iOS 16.5 JB+GL+WiFi+zhCN image artifacts
+        if: ${{ !inputs.root_only }}
         uses: actions/upload-artifact@v4
         with:
           name: hakios-psyche-ios165-jb-gl-wifi

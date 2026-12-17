@@ -1377,8 +1377,8 @@ main(int argc, char **argv, char **envp)
 		already = NULL;
 	}
 	if (strcmp(what, "watch") == 0) {
-		if (!boot_arg_is("var_store", "1")) {
-			printf("var_store: not asked to keep the data volume (var_store=1): nothing to watch\n");
+		if (!boot_arg_is("var_store", "1") && !boot_arg_is("var_store", "2")) {
+			printf("var_store: not asked to keep the data volume (var_store=1/2): nothing to watch\n");
 			return 0;
 		}
 		return watch(argc > 2 ? (int)parse_number(argv[2]) : 0) ? 0 : 1;

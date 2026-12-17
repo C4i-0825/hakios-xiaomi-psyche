@@ -1071,6 +1071,49 @@ mount_writable(void)
 		}
 		printf("  /var/jb from %s, in %s: %d directories, %d files and links%s\n", jb, to, dirs, entries,
 		    users ? ", users resolvable" : "");
+		/* Register virtual iOS 16.5 firmware package in dpkg status so Sileo third-party repos
+		 * (Filza, NewTerm, TrollStore Lite, etc.) never fail with "Depends firmware". */
+		{
+			const char *dp = "/private/var/jb/Library/dpkg/status";
+			struct stat dst;
+			if (lstat(dp, &dst) == 0 && S_ISLNK(dst.st_mode)) {
+				char tmp[] = "/private/var/jb/Library/dpkg/status.rw";
+				int sfd = open(dp, O_RDONLY);
+				int dfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+				if (sfd >= 0 && dfd >= 0) {
+					char buf[4096];
+					ssize_t n;
+					int has_fw = 0;
+					while ((n = read(sfd, buf, sizeof(buf) - 1)) > 0) {
+						buf[n] = '\0';
+						if (strstr(buf, "Package: firmware\n") != NULL) has_fw = 1;
+						(void)write(dfd, buf, (size_t)n);
+					}
+					if (!has_fw) {
+						const char *fw_rec =
+						    "\nPackage: firmware\n"
+						    "Essential: yes\n"
+						    "Status: install ok installed\n"
+						    "Priority: required\n"
+						    "Section: System\n"
+						    "Installed-Size: 0\n"
+						    "Maintainer: HakiOS <hakios@local>\n"
+						    "Architecture: iphoneos-arm64\n"
+						    "Version: 16.5\n"
+						    "Description: Virtual iOS 16.5 firmware package\n\n";
+						(void)write(dfd, fw_rec, strlen(fw_rec));
+					}
+					close(sfd);
+					close(dfd);
+					unlink(dp);
+					rename(tmp, dp);
+					printf("  /var/jb/Library/dpkg/status: registered firmware 16.5 for Sileo\n");
+				} else {
+					if (sfd >= 0) close(sfd);
+					if (dfd >= 0) close(dfd);
+				}
+			}
+		}
 		check(grafted, "graft the package manager's prefix onto the data volume");
 	}
 }
@@ -1093,12 +1136,12 @@ restore_var(void)
 	int status = 0;
 	pid_t pid;
 
-	if (wanted == NULL || strcmp(wanted, "1") != 0) {
+	if (wanted == NULL || (strcmp(wanted, "1") != 0 && strcmp(wanted, "2") != 0)) {
 		return;
 	}
 	printf("\n-- the data volume of the last boot --\n");
 	argv[0] = (char *)in_image("/bin/var_store");
-	argv[1] = (char *)"load";
+	argv[1] = (char *)(strcmp(wanted, "2") == 0 ? "erase" : "load");
 	argv[2] = NULL;
 	pid = fork();
 	if (pid == 0) {
