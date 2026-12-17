@@ -29,12 +29,13 @@ jobs:
 
       - name: Setup Theos Linux iPhone toolchain & iPhoneOS 16.5 SDK
         run: |
-          mkdir -p "$HOME/theos/toolchain/linux/iphone" "$HOME/theos/sdks"
-          curl -fsSL "https://github.com/L1ghtmann/llvm-project/releases/download/20230512/iOSToolchain.tar.xz" -o /tmp/toolchain.tar.xz || \
-            curl -fsSL "https://github.com/theos/toolchains/releases/latest/download/iOSToolchain.tar.xz" -o /tmp/toolchain.tar.xz
-          tar -xf /tmp/toolchain.tar.xz -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1 || \
-            tar -xf /tmp/toolchain.tar.xz -C "$HOME/theos/toolchain"
-          curl -fsSL "https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
+          mkdir -p "$HOME/theos/toolchain/linux/iphone" "$HOME/theos/sdks" /tmp/tc
+          curl -fsSL "https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz" -o /tmp/toolchain.tar.xz
+          tar -xf /tmp/toolchain.tar.xz -C /tmp/tc
+          TC_BIN=$(find /tmp/tc -type f -name 'ld64' -o -name 'clang' | head -n1)
+          TC_ROOT=$(dirname "$(dirname "$TC_BIN")")
+          cp -a "$TC_ROOT"/. "$HOME/theos/toolchain/linux/iphone/"
+          curl -fsSL "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
           ls -la "$HOME/theos/toolchain/linux/iphone/bin" "$HOME/theos/sdks/iPhoneOS16.5.sdk"
 
