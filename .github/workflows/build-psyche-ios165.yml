@@ -42,16 +42,28 @@ jobs:
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
           THEOS="$HOME/theos" xnu-deps/setup.sh --stage1
 
+      - name: Cache Procursus bootstrap & Mesa GL
+        uses: actions/cache@v4
+        with:
+          path: |
+            jb
+            xnu-deps/build/mesa/out
+          key: psyche-jb-mesa-v1-${{ hashFiles('tools/mk-jb.sh', 'tools/mk-mesa.sh') }}
+
       - name: Fetch Procursus rootless bootstrap & Sileo (tools/mk-jb.sh)
         run: |
-          bash tools/mk-jb.sh
+          if [ ! -d jb/root/var/jb/Applications/Sileo.app ]; then
+            bash tools/mk-jb.sh
+          fi
           ls -la jb/root/var/jb/Applications/Sileo.app
 
-      - name: Compile lockdown-usb (Apple usbmux / i4Tools daemon)
+      - name: Fail-fast compile check (init.c, var_store.c, lockdown-usb)
         env:
           THEOS: /home/runner/theos
         run: |
           source ./xnu-env.sh
+          xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin -Wall -Wextra \
+            -I userland/libmini -fsyntax-only userland/src/init.c userland/src/var_store.c
           mkdir -p out/psyche-usb out/openssl-inc
           ln -sfn /usr/include/openssl out/openssl-inc/openssl
           if [ -d /usr/include/x86_64-linux-gnu/openssl ]; then
@@ -84,11 +96,13 @@ jobs:
         env:
           THEOS: /home/runner/theos
         run: |
-          for try in 1 2 3; do
-            bash tools/mk-mesa.sh && break
-            echo "mk-mesa.sh failed on try $try, retrying..."
-            sleep 5
-          done
+          if [ ! -f xnu-deps/build/mesa/out/libOSMesa.8.dylib ]; then
+            for try in 1 2 3; do
+              bash tools/mk-mesa.sh && break
+              echo "mk-mesa.sh failed on try $try, retrying..."
+              sleep 5
+            done
+          fi
           ls -lh xnu-deps/build/mesa/out/libOSMesa.8.dylib
 
       - name: Download private 12X firmware bundle v4 (fw-gpu, fw-wifi, fw-bluetooth, fw-audio+cs35l41)
