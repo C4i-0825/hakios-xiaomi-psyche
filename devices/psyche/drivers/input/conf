@@ -1,0 +1,5 @@
+# devices/psyche/drivers/input/conf: the Xiaomi 12X's own input hardware (docs/porting/drivers.md, docs/drivers-config.md).
+
+driver PSYCHE_TOUCH
+	file    bsd/dev/hakios.psyche_touch.c
+	help    the Xiaomi 12X's STMicroelectronics ST FTS (st,spi, st_fts_l3a.ftb) on QUP 0's serial engine 4, polled (touchscreen=1, touch_poll_us=, touch_spi_hz=, touch_flip=)
