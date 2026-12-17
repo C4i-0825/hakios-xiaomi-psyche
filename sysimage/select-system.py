@@ -93,7 +93,7 @@ BIG_PROGRAM = 10 << 20           # daemons bigger than this (locationd, lskdd, .
 AUDIO = ('Library/Audio/Plug-Ins/', 'Library/Audio/Tunings/D22/', 'Library/Audio/Tunings/Generic/',
          'System/Library/Audio/UISounds/')
 SKIP_AUDIO = ('System/Library/Audio/UISounds/nano/',)
-KEEP_LANG = ('en', 'Base', 'English', 'en_US', 'en_GB')
+KEEP_LANG = ('en', 'Base', 'English', 'en_US', 'en_GB', 'zh_CN', 'zh-Hans', 'zh_Hans', 'zh')
 
 
 def entries(listing):

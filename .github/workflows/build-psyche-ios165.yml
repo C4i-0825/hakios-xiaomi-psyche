@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            7zip clang lld llvm gcc g++ python3 python3-venv python3-pip \
+            7zip clang lld llvm gcc g++ binutils python3 python3-venv python3-pip \
             meson ninja-build flex bison m4 perl autoconf automake libtool \
             pkg-config xz-utils curl zstd jq lz4 hfsprogs gawk rsync \
             zlib1g-dev libssl-dev uuid-dev
@@ -44,13 +44,18 @@ jobs:
           bash tools/mk-mesa.sh
           ls -lh xnu-deps/build/mesa/out/libOSMesa.8.dylib
 
-      - name: Download private 12X firmware bundle v2 (fw-gpu, fw-wifi, fw-bluetooth)
+      - name: Download private 12X firmware bundle v3 (fw-gpu, fw-wifi, fw-bluetooth, fw-audio)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download fw-psyche-v2 -p fw-psyche-v2.tar.gz -D /tmp
-          tar -xzf /tmp/fw-psyche-v2.tar.gz
-          ls -la fw-gpu fw-bluetooth fw-wifi
+          gh release download fw-psyche-v3 -p fw-psyche-v3.tar.gz -D /tmp
+          tar -xzf /tmp/fw-psyche-v3.tar.gz
+          ls -la fw-gpu fw-bluetooth fw-wifi fw-audio | head -n 50
+
+      - name: Fetch Procursus rootless bootstrap & Sileo (tools/mk-jb.sh)
+        run: |
+          bash tools/mk-jb.sh
+          ls -la jb/root/var/jb/Applications/Sileo.app
 
       - name: Download official Apple iOS 16.5 (20F66) IPSW for iPhone X
         run: |
@@ -70,11 +75,11 @@ jobs:
           make loader
           ls -lh xnuloader/loader.efi
 
-      - name: Build root.apfs and system.apfs (GL=1 REST=1 SYSTEM=1)
+      - name: Build root.apfs and system.apfs (JB=1 GL=1 REST=1 SYSTEM=1)
         env:
           THEOS: /home/runner/theos
         run: |
-          (cd userland && GL=1 REST=1 SYSTEM=1 ./build.sh)
+          (cd userland && JB=1 GL=1 REST=1 SYSTEM=1 ./build.sh)
           ls -lh userland/root.apfs userland/system.apfs
 
       - name: Compress system.apfs and upload artifacts
@@ -85,10 +90,10 @@ jobs:
           zstd -T0 -3 userland/system.apfs -o out-ios165/system.apfs.zst
           ls -lh out-ios165/
 
-      - name: Upload private iOS 16.5 GL+WiFi image artifacts
+      - name: Upload private iOS 16.5 JB+GL+WiFi+zhCN image artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: hakios-psyche-ios165-gl-wifi
+          name: hakios-psyche-ios165-jb-gl-wifi
           path: |
             out-ios165/loader.efi
             out-ios165/root.apfs
