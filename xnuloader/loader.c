@@ -4444,6 +4444,7 @@ load_payload_from_darwin(int region_ready)
 		volume_payload_note = "darwin payload header read failed";
 		return 0;
 	}
+	flush_dcache((uint64_t)(uintptr_t)darwin_hdr_buf, (uint64_t)(uintptr_t)darwin_hdr_buf + 4096);
 	const struct payload_header *ph = (const struct payload_header *)darwin_hdr_buf;
 	if (ph->magic != PAYLOAD_MAGIC || ph->size == 0 ||
 	    (uint64_t)ph->size + sizeof(*ph) > PAYLOAD_MAX_SIZE - 0x100000ULL) {
@@ -4462,9 +4463,9 @@ load_payload_from_darwin(int region_ready)
 	}
 	uint64_t done = 0;
 	while (done < total_aligned) {
-		uint64_t chunk = total_aligned - done < 0x100000ULL ? total_aligned - done : 0x100000ULL;
+		uint64_t chunk = total_aligned - done < 0x40000ULL ? total_aligned - done : 0x40000ULL;
 		if (EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, DARWIN_PAYLOAD_LBA + (done / 4096),
-		    chunk, (void *)(uintptr_t)(PAYLOAD_BASE + done)))) {
+		    chunk, block_buffer))) {
 			volume_payload_note = "darwin payload read failed";
 			((volatile struct payload_header *)PAYLOAD_BASE)->magic = 0;
 			if (allocated) {
@@ -4472,8 +4473,11 @@ load_payload_from_darwin(int region_ready)
 			}
 			return 0;
 		}
+		flush_dcache((uint64_t)(uintptr_t)block_buffer, (uint64_t)(uintptr_t)block_buffer + chunk);
+		memcpy((void *)(uintptr_t)(PAYLOAD_BASE + done), block_buffer, (size_t)chunk);
 		done += chunk;
 	}
+	flush_dcache(PAYLOAD_BASE, PAYLOAD_BASE + total_aligned);
 	volume_payload_bytes = exact_size;
 	return 1;
 }
