@@ -8,6 +8,11 @@
 	<array>
 		<string>/redwood/bin/lockdown-usb</string>
 	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HAKIOS_LOCKDOWN_AUTO_PAIR</key>
+		<string>1</string>
+	</dict>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardOutPath</key>
