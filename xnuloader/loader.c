@@ -4717,9 +4717,18 @@ efi_main(efi_handle image, efi_system_table *st)
 		usb_command_loop();
 	}
 
-	/* One-shot mode: run the kernel that came with the image, then reset. */
+	/* One-shot mode: run the kernel that came with the image, then reset.
+	 * If cmdline requests usb_gadget=, hand off the USB controller (hakios-usb-handoff=1)
+	 * so Apple usbmux / i4Tools works directly from standalone boot_b too. */
 	if (have_payload) {
-		run_kernel(0, 0, 0);
+		int want_usb_handoff = 0;
+		for (const char *c = pi.cmdline; c != NULL && *c; c++) {
+			if (starts_with(c, "usb_gadget=")) {
+				want_usb_handoff = 1;
+				break;
+			}
+		}
+		run_kernel(0, 0, want_usb_handoff);
 	}
 	reboot();
 	return 0;

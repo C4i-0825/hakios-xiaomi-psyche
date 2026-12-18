@@ -1076,7 +1076,7 @@ mount_writable(void)
 		{
 			const char *dp = "/private/var/jb/Library/dpkg/status";
 			struct stat dst;
-			if (lstat(dp, &dst) == 0 && (dst.st_mode & S_IFMT) == S_IFLNK) {
+			if (lstat(dp, &dst) == 0 && ((dst.st_mode & S_IFMT) == S_IFLNK || (dst.st_mode & S_IFMT) == S_IFREG)) {
 				char tmp[] = "/private/var/jb/Library/dpkg/status.rw";
 				int sfd = open(dp, O_RDONLY, 0);
 				int dfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
