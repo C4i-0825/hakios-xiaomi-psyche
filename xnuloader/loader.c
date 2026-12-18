@@ -3625,6 +3625,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	print("jumping to %x\n", entry_va + slide);
 	flush_log();
 	if (usb_handoff) {
+		if (USB == NULL) {
+			(void)usb_start();
+		}
 		usb_stop_for_handoff();
 	}
 	screen_quiet_before_run = screen_quiet;
