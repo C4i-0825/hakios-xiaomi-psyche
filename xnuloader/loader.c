@@ -4401,7 +4401,7 @@ static uint64_t volume_payload_bytes;           /* 0: nothing was read; else the
 static const char *volume_payload_note;         /* why not, if it was looked for */
 
 static int
-load_payload_from_volume(void)
+load_payload_from_volume(int region_ready)
 {
 	static const efi_guid image_guid = EFI_LOADED_IMAGE_GUID, fs_guid = EFI_SIMPLE_FILE_SYSTEM_GUID,
 	    info_guid = EFI_FILE_INFO_GUID;
@@ -4412,19 +4412,45 @@ load_payload_from_volume(void)
 	uint8_t info[512] __attribute__((aligned(8)));
 	uint64_t info_size = sizeof(info), size, done = 0, pages;
 	uint64_t address = PAYLOAD_BASE;
+	int allocated = 0;
 
-	if (EFI_ERROR(BS->handle_protocol(IMAGE, &image_guid, (void **)&image)) || image == NULL || image->device == NULL ||
-	    EFI_ERROR(BS->handle_protocol(image->device, &fs_guid, (void **)&fs)) || fs == NULL) {
-		volume_payload_note = "the loader was not started from a volume with a file system";
-		return 0;
+	/* First try the volume the loader image itself was loaded from (QEMU / ESP boot). */
+	if (!EFI_ERROR(BS->handle_protocol(IMAGE, &image_guid, (void **)&image)) && image != NULL && image->device != NULL &&
+	    !EFI_ERROR(BS->handle_protocol(image->device, &fs_guid, (void **)&fs)) && fs != NULL) {
+		if (!EFI_ERROR(fs->open_volume(fs, &root)) && root != NULL) {
+			if (EFI_ERROR(root->open(root, &file, path, EFI_FILE_MODE_READ, 0)) || file == NULL) {
+				root->close(root);
+				root = NULL;
+				file = NULL;
+			}
+		}
 	}
-	if (EFI_ERROR(fs->open_volume(fs, &root)) || root == NULL) {
-		volume_payload_note = "the volume cannot be opened";
-		return 0;
+	/* Fallback: scan all SimpleFileSystem volumes (e.g. UniXNURamDiskDxe FAT32 initrd on phone). */
+	if (file == NULL) {
+		uint64_t count = 0;
+		efi_handle *handles = NULL;
+		if (!EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &fs_guid, NULL, &count, &handles)) && handles != NULL) {
+			for (uint64_t i = 0; i < count; i++) {
+				efi_simple_fs *cfs = NULL;
+				efi_file *croot = NULL, *cfile = NULL;
+				if (EFI_ERROR(BS->handle_protocol(handles[i], &fs_guid, (void **)&cfs)) || cfs == NULL) {
+					continue;
+				}
+				if (EFI_ERROR(cfs->open_volume(cfs, &croot)) || croot == NULL) {
+					continue;
+				}
+				if (!EFI_ERROR(croot->open(croot, &cfile, path, EFI_FILE_MODE_READ, 0)) && cfile != NULL) {
+					root = croot;
+					file = cfile;
+					break;
+				}
+				croot->close(croot);
+			}
+			BS->free_pool(handles);
+		}
 	}
-	if (EFI_ERROR(root->open(root, &file, path, EFI_FILE_MODE_READ, 0)) || file == NULL) {
-		volume_payload_note = "there is no \\EFI\\hakios\\payload.bin on the volume";
-		root->close(root);
+	if (file == NULL) {
+		volume_payload_note = "there is no \\EFI\\hakios\\payload.bin on any volume";
 		return 0;
 	}
 	if (EFI_ERROR(file->get_info(file, &info_guid, &info_size, info))) {
@@ -4439,10 +4465,13 @@ load_payload_from_volume(void)
 	/*
 	 * Take the whole payload region, not only the pages the file fills: the rest of it is written later (a payload
 	 * sent over USB with `download:` goes up to the 63 MiB limit, and the panic log lives in the last MiB), and
-	 * memory the firmware has not given to us must not be written.
+	 * memory the firmware has not given to us must not be written. When BootShim already populated PAYLOAD_BASE
+	 * (region_ready=1), tolerate the region already being allocated/reserved by firmware.
 	 */
 	pages = PAYLOAD_MAX_SIZE / 0x1000;
-	if (EFI_ERROR(BS->allocate_pages(2 /* AllocateAddress */, 2 /* EfiLoaderData */, pages, &address))) {
+	if (!EFI_ERROR(BS->allocate_pages(2 /* AllocateAddress */, 2 /* EfiLoaderData */, pages, &address))) {
+		allocated = 1;
+	} else if (!region_ready) {
 		volume_payload_note = "the payload region is not free (the firmware keeps it reserved)";
 		goto close;
 	}
@@ -4454,14 +4483,18 @@ load_payload_from_volume(void)
 			/* what was read stays in memory after the pages are given back: without this, the first MiB's XNUP
 			 * header would still be there and a half-read payload would be taken for a whole one */
 			((volatile struct payload_header *)PAYLOAD_BASE)->magic = 0;
-			BS->free_pages(PAYLOAD_BASE, pages);
+			if (allocated) {
+				BS->free_pages(PAYLOAD_BASE, pages);
+			}
 			goto close;
 		}
 		done += chunk;
 	}
 	if (((const struct payload_header *)PAYLOAD_BASE)->magic != PAYLOAD_MAGIC) {
 		volume_payload_note = "\\EFI\\hakios\\payload.bin is not a payload (no XNUP at its start)";
-		BS->free_pages(PAYLOAD_BASE, pages);
+		if (allocated) {
+			BS->free_pages(PAYLOAD_BASE, pages);
+		}
 		goto close;
 	}
 	volume_payload_bytes = size;
@@ -4538,9 +4571,14 @@ efi_main(efi_handle image, efi_system_table *st)
 	IMAGE = image;
 
 	BS->set_watchdog_timer(0, 0, 0, NULL);
-	/* no payload in memory (nobody put one there): the volume this loader came from may have one, as a UEFI boot loader's does */
+	/* no payload in memory, or only a loader stub (no kernel and no --usb): load \EFI\hakios\payload.bin from a UEFI volume (e.g. UniXNURamDiskDxe FAT32 initrd) */
 	if (((const struct payload_header *)PAYLOAD_BASE)->magic != PAYLOAD_MAGIC) {
-		load_payload_from_volume();
+		load_payload_from_volume(0);
+	} else {
+		struct payload_info mem_pi;
+		if (!parse_payload(&mem_pi, 0) || (mem_pi.kernel == NULL && !mem_pi.usb_mode)) {
+			load_payload_from_volume(1);
+		}
 	}
 	print("== XNULOADER v3 ==\n");
 	print_banner();
