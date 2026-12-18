@@ -1,0 +1,37 @@
+name: Build Fast Real-Identity Loader (psyche)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-loader:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang, lld, and remotezip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld jq curl python3-pip
+          pip3 install --break-system-packages remotezip
+
+      - name: Fetch 34KB DeviceTree.d22ap.im4p from official Apple iOS 16.5 IPSW via HTTP Range
+        run: |
+          IPSW_URL=$(curl -fsSL https://api.ipsw.me/v4/ipsw/iPhone10,3/20F66 | jq -r '.url')
+          echo "Fetching DeviceTree from: $IPSW_URL"
+          python3 -c "import remotezip, os; os.makedirs('sysimage', exist_ok=True); z = remotezip.RemoteZip('$IPSW_URL'); open('sysimage/DeviceTree.d22ap.im4p', 'wb').write(z.read('Firmware/all_flash/DeviceTree.d22ap.im4p'))"
+          ls -lh sysimage/DeviceTree.d22ap.im4p
+
+      - name: Generate real identity.h and build loader.efi
+        run: |
+          bash xnuloader/mkidentity.sh sysimage/DeviceTree.d22ap.im4p
+          make loader
+          ls -lh xnuloader/loader.efi
+
+      - name: Upload 75KB real-identity loader.efi
+        uses: actions/upload-artifact@v4
+        with:
+          name: hakios-psyche-loader-fast
+          path: xnuloader/loader.efi
+          if-no-files-found: error

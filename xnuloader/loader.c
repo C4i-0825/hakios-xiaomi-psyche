@@ -4400,6 +4400,84 @@ ramfb_phone_screen(void)
 static uint64_t volume_payload_bytes;           /* 0: nothing was read; else the payload's size */
 static const char *volume_payload_note;         /* why not, if it was looked for */
 
+#define DARWIN_PAYLOAD_LBA  1500000ULL          /* inside darwin (sda37): after system.apfs (0..675395), before var_store (2042368..) */
+static uint8_t darwin_hdr_buf[4096] __attribute__((aligned(4096)));
+
+static int
+load_payload_from_darwin(int region_ready)
+{
+	static const efi_guid part_guid = EFI_PARTITION_INFO_GUID;
+	static const efi_guid blk_guid = EFI_BLOCK_IO_GUID;
+	static const char16 want[] = u"darwin";
+	efi_handle *handles = NULL;
+	efi_block_io *bio = NULL;
+	uint64_t count = 0;
+
+	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &part_guid, NULL, &count, &handles)) || handles == NULL) {
+		return 0;
+	}
+	for (uint64_t i = 0; i < count; i++) {
+		efi_partition_info *info = NULL;
+		efi_block_io *cbio = NULL;
+		int match = 1;
+
+		if (EFI_ERROR(BS->handle_protocol(handles[i], &part_guid, (void **)&info)) || info == NULL || info->type != 2) {
+			continue;
+		}
+		for (unsigned k = 0; k < sizeof(want) / sizeof(want[0]); k++) {
+			if (info->name[k] != want[k]) {
+				match = 0;
+				break;
+			}
+		}
+		if (match && !EFI_ERROR(BS->handle_protocol(handles[i], &blk_guid, (void **)&cbio)) && cbio != NULL) {
+			bio = cbio;
+			break;
+		}
+	}
+	BS->free_pool(handles);
+	if (bio == NULL || bio->media == NULL || bio->media->block_size != 4096 ||
+	    bio->media->last_block < DARWIN_PAYLOAD_LBA + 16384) {
+		return 0;
+	}
+	if (EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, DARWIN_PAYLOAD_LBA, 4096, darwin_hdr_buf))) {
+		volume_payload_note = "darwin payload header read failed";
+		return 0;
+	}
+	const struct payload_header *ph = (const struct payload_header *)darwin_hdr_buf;
+	if (ph->magic != PAYLOAD_MAGIC || ph->size == 0 ||
+	    (uint64_t)ph->size + sizeof(*ph) > PAYLOAD_MAX_SIZE - 0x100000ULL) {
+		return 0;
+	}
+	uint64_t exact_size = (uint64_t)ph->size + sizeof(*ph);
+	uint64_t total_aligned = (exact_size + 4095ULL) & ~4095ULL;
+	uint64_t address = PAYLOAD_BASE;
+	uint64_t pages = PAYLOAD_MAX_SIZE / 0x1000;
+	int allocated = 0;
+	if (!EFI_ERROR(BS->allocate_pages(2 /* AllocateAddress */, 2 /* EfiLoaderData */, pages, &address))) {
+		allocated = 1;
+	} else if (!region_ready) {
+		volume_payload_note = "darwin payload: PAYLOAD_BASE not free";
+		return 0;
+	}
+	uint64_t done = 0;
+	while (done < total_aligned) {
+		uint64_t chunk = total_aligned - done < 0x100000ULL ? total_aligned - done : 0x100000ULL;
+		if (EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, DARWIN_PAYLOAD_LBA + (done / 4096),
+		    chunk, (void *)(uintptr_t)(PAYLOAD_BASE + done)))) {
+			volume_payload_note = "darwin payload read failed";
+			((volatile struct payload_header *)PAYLOAD_BASE)->magic = 0;
+			if (allocated) {
+				BS->free_pages(PAYLOAD_BASE, pages);
+			}
+			return 0;
+		}
+		done += chunk;
+	}
+	volume_payload_bytes = exact_size;
+	return 1;
+}
+
 static int
 load_payload_from_volume(int region_ready)
 {
@@ -4571,13 +4649,17 @@ efi_main(efi_handle image, efi_system_table *st)
 	IMAGE = image;
 
 	BS->set_watchdog_timer(0, 0, 0, NULL);
-	/* no payload in memory, or only a loader stub (no kernel and no --usb): load \EFI\hakios\payload.bin from a UEFI volume (e.g. UniXNURamDiskDxe FAT32 initrd) */
+	/* no payload in memory, or only a loader stub (no kernel and no --usb): try darwin UFS LBA 1500000 first, then UEFI SimpleFileSystem */
 	if (((const struct payload_header *)PAYLOAD_BASE)->magic != PAYLOAD_MAGIC) {
-		load_payload_from_volume(0);
+		if (!load_payload_from_darwin(0)) {
+			load_payload_from_volume(0);
+		}
 	} else {
 		struct payload_info mem_pi;
 		if (!parse_payload(&mem_pi, 0) || (mem_pi.kernel == NULL && !mem_pi.usb_mode)) {
-			load_payload_from_volume(1);
+			if (!load_payload_from_darwin(1)) {
+				load_payload_from_volume(1);
+			}
 		}
 	}
 	print("== XNULOADER v3 ==\n");
