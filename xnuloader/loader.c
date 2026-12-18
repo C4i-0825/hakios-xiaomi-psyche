@@ -3625,9 +3625,6 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int usb_handoff)
 	print("jumping to %x\n", entry_va + slide);
 	flush_log();
 	if (usb_handoff) {
-		if (USB == NULL) {
-			(void)usb_start();
-		}
 		usb_stop_for_handoff();
 	}
 	screen_quiet_before_run = screen_quiet;
@@ -3911,9 +3908,14 @@ usb_wait(uint8_t endpoint)
 
 static int usb_rx_queued;       /* usb_poll_command() has left the receive for the next command with the controller */
 
+static int usb_start(void);
+
 static void
 usb_stop_for_handoff(void)
 {
+	if (USB == NULL) {
+		(void)usb_start();
+	}
 	if (USB == NULL) {
 		return;
 	}
