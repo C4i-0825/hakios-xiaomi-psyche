@@ -475,31 +475,35 @@ sign_and_register_app(NSString *app_path)
 	NSString *exec_path = [app_path stringByAppendingPathComponent:exec_name];
 	chmod(exec_path.fileSystemRepresentation, 0755);
 
-	NSData *ent_out = nil;
-	char *e_argv[] = { (char *)LDID_PATH, (char *)"-e", (char *)exec_path.fileSystemRepresentation, NULL };
-	(void)run_tool(LDID_PATH, e_argv, &ent_out);
-	NSString *ent_str = ent_out ? [[NSString alloc] initWithData:ent_out encoding:NSUTF8StringEncoding] : nil;
-	BOOL has_ent = ent_str && [ent_str containsString:@"<key>"];
+	const char *ldid = access("/var/jb/usr/bin/ldid", X_OK) == 0 ? "/var/jb/usr/bin/ldid" :
+	    (access(LDID_PATH, X_OK) == 0 ? LDID_PATH : NULL);
+	if (ldid) {
+		NSData *ent_out = nil;
+		char *e_argv[] = { (char *)ldid, (char *)"-e", (char *)exec_path.fileSystemRepresentation, NULL };
+		(void)run_tool(ldid, e_argv, &ent_out);
+		NSString *ent_str = ent_out ? [[NSString alloc] initWithData:ent_out encoding:NSUTF8StringEncoding] : nil;
+		BOOL has_ent = ent_str && [ent_str containsString:@"<key>"];
 
-	BOOL signed_ok = NO;
-	if (has_ent) {
-		char *s_argv[] = { (char *)LDID_PATH, (char *)"-s", (char *)capp, NULL };
-		signed_ok = run_tool(LDID_PATH, s_argv, NULL);
-	} else {
-		const char *min_path = "/private/var/tmp/hakios-min-ent.plist";
-		const char *min_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-		    "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-		    "<plist version=\"1.0\"><dict/></plist>\n";
-		int mfd = open(min_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-		if (mfd >= 0) {
-			(void)write_exact(mfd, (const uint8_t *)min_xml, strlen(min_xml));
-			close(mfd);
+		BOOL signed_ok = NO;
+		if (has_ent) {
+			char *s_argv[] = { (char *)ldid, (char *)"-s", (char *)capp, NULL };
+			signed_ok = run_tool(ldid, s_argv, NULL);
+		} else {
+			const char *min_path = "/private/var/tmp/hakios-min-ent.plist";
+			const char *min_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+			    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+			    "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+			    "<plist version=\"1.0\"><dict/></plist>\n";
+			int mfd = open(min_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+			if (mfd >= 0) {
+				(void)write_exact(mfd, (const uint8_t *)min_xml, strlen(min_xml));
+				close(mfd);
+			}
+			char *s_argv[] = { (char *)ldid, (char *)"-S/private/var/tmp/hakios-min-ent.plist", (char *)capp, NULL };
+			signed_ok = run_tool(ldid, s_argv, NULL);
 		}
-		char *s_argv[] = { (char *)LDID_PATH, (char *)"-S/private/var/tmp/hakios-min-ent.plist", (char *)capp, NULL };
-		signed_ok = run_tool(LDID_PATH, s_argv, NULL);
+		if (!signed_ok) return NO;
 	}
-	if (!signed_ok) return NO;
 	char *ui_argv[] = { (char *)UICACHE_PATH, (char *)"-p", (char *)capp, NULL };
 	return run_tool(UICACHE_PATH, ui_argv, NULL);
 }
