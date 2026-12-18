@@ -4414,6 +4414,7 @@ load_payload_from_darwin(int region_ready)
 	uint64_t count = 0;
 
 	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &part_guid, NULL, &count, &handles)) || handles == NULL) {
+		volume_payload_note = "darwin: locate_handle_buffer(part_guid) failed";
 		return 0;
 	}
 	for (uint64_t i = 0; i < count; i++) {
@@ -4436,18 +4437,24 @@ load_payload_from_darwin(int region_ready)
 		}
 	}
 	BS->free_pool(handles);
-	if (bio == NULL || bio->media == NULL || bio->media->block_size != 4096 ||
+	if (bio == NULL) {
+		volume_payload_note = "darwin: partition not found via part_guid";
+		return 0;
+	}
+	if (bio->media == NULL || bio->media->block_size != 4096 ||
 	    bio->media->last_block < DARWIN_PAYLOAD_LBA + 16384) {
+		volume_payload_note = "darwin: bad media/block_size/last_block";
 		return 0;
 	}
 	if (EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, DARWIN_PAYLOAD_LBA, 4096, darwin_hdr_buf))) {
-		volume_payload_note = "darwin payload header read failed";
+		volume_payload_note = "darwin: header read_blocks failed";
 		return 0;
 	}
 	flush_dcache((uint64_t)(uintptr_t)darwin_hdr_buf, (uint64_t)(uintptr_t)darwin_hdr_buf + 4096);
 	const struct payload_header *ph = (const struct payload_header *)darwin_hdr_buf;
 	if (ph->magic != PAYLOAD_MAGIC || ph->size == 0 ||
 	    (uint64_t)ph->size + sizeof(*ph) > PAYLOAD_MAX_SIZE - 0x100000ULL) {
+		volume_payload_note = "darwin: no XNUP magic or bad size at LBA 1500000";
 		return 0;
 	}
 	uint64_t exact_size = (uint64_t)ph->size + sizeof(*ph);
@@ -4705,7 +4712,7 @@ efi_main(efi_handle image, efi_system_table *st)
 	wdt_arm();
 
 	int have_payload = parse_payload(&pi, 0);
-	if (have_payload && pi.usb_mode && usb_start()) {
+	if ((!have_payload || pi.usb_mode) && usb_start()) {
 		flush_log();
 		usb_command_loop();
 	}
