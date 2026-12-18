@@ -120,14 +120,14 @@ identity(void)
 	CFMutableDictionaryRef info = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
 	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	if (!info) return NULL;
-	CFDictionarySetValue(info, CFSTR("DeviceName"), CFSTR("Xiaomi Mi 10S"));
-	CFDictionarySetValue(info, CFSTR("HardwareModel"), CFSTR("thyme"));
+	CFDictionarySetValue(info, CFSTR("DeviceName"), CFSTR("Xiaomi 12X"));
+	CFDictionarySetValue(info, CFSTR("HardwareModel"), CFSTR("psyche"));
 	CFDictionarySetValue(info, CFSTR("HardwarePlatform"), CFSTR("SM8250-AC"));
 	CFDictionarySetValue(info, CFSTR("ProductName"), CFSTR("HakiOS"));
 	CFDictionarySetValue(info, CFSTR("ProductType"), CFSTR("iPhone10,3"));
 	CFDictionarySetValue(info, CFSTR("DeviceClass"), CFSTR("iPhone"));
 	CFDictionarySetValue(info, CFSTR("UniqueDeviceID"), CFSTR("0000801500112233445566778899aabbccddeeff"));
-	CFDictionarySetValue(info, CFSTR("SerialNumber"), CFSTR("F2LTHYME10S0"));
+	CFDictionarySetValue(info, CFSTR("SerialNumber"), CFSTR("F2LPSYCHE12X"));
 	CFDictionarySetValue(info, CFSTR("ActivationState"), CFSTR("Activated"));
 	CFDictionarySetValue(info, CFSTR("ActivationStateAcknowledged"), kCFBooleanTrue);
 	CFDictionarySetValue(info, CFSTR("CPUArchitecture"), CFSTR("arm64"));

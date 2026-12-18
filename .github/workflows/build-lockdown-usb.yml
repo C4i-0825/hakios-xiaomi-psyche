@@ -1,0 +1,82 @@
+name: Build lockdown-usb (Fast 40s)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-lockdown-usb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install minimal dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl xz-utils zstd libssl-dev uuid-dev
+
+      - name: Setup Theos Linux iPhone toolchain & iPhoneOS 16.5 SDK
+        run: |
+          mkdir -p "$HOME/theos/toolchain/linux/iphone" "$HOME/theos/sdks" /tmp/tc
+          curl -fsSL "https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz" -o /tmp/toolchain.tar.xz
+          tar -xf /tmp/toolchain.tar.xz -C /tmp/tc
+          TC_BIN=$(find /tmp/tc -type f -name 'ld64' -o -name 'clang' | head -n1)
+          TC_ROOT=$(dirname "$(dirname "$TC_BIN")")
+          cp -a "$TC_ROOT"/. "$HOME/theos/toolchain/linux/iphone/"
+          curl -fsSL "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
+          tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
+
+      - name: Cache Procursus bootstrap (for libssl.3.dylib)
+        uses: actions/cache@v4
+        with:
+          path: |
+            jb
+            xnu-deps/build/mesa/out
+          key: psyche-jb-mesa-v1-${{ hashFiles('tools/mk-jb.sh', 'tools/mk-mesa.sh') }}
+
+      - name: Fetch Procursus if cache miss
+        run: |
+          if [ ! -f jb/root/var/jb/usr/lib/libssl.3.dylib ]; then
+            bash tools/mk-jb.sh
+          fi
+
+      - name: Compile lockdown-usb
+        env:
+          THEOS: /home/runner/theos
+        run: |
+          source ./xnu-env.sh
+          mkdir -p out/psyche-usb out/openssl-inc
+          ln -sfn /usr/include/openssl out/openssl-inc/openssl
+          if [ -d /usr/include/x86_64-linux-gnu/openssl ]; then
+            cp -a /usr/include/openssl out/openssl-inc/openssl-copy
+            cp -a /usr/include/x86_64-linux-gnu/openssl/. out/openssl-inc/openssl-copy/
+            rm -f out/openssl-inc/openssl
+            mv out/openssl-inc/openssl-copy out/openssl-inc/openssl
+          fi
+          jb_lib="$PWD/jb/root/var/jb/usr/lib"
+          xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+            -O2 -fobjc-arc -I devices/psyche/tools \
+            -c devices/psyche/tools/installation-inventory.m \
+            -o out/psyche-usb/installation-inventory.o
+          xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+            -O2 -I devices/psyche/tools -I xnu/files/bsd/dev -I userland/src -I out/openssl-inc \
+            -framework CoreFoundation -framework Security -framework Foundation \
+            -framework MobileCoreServices -framework CoreGraphics -framework ImageIO -lobjc -lresolv -lz \
+            "$jb_lib/libssl.3.dylib" "$jb_lib/libcrypto.3.dylib" -Wl,-rpath,/var/jb/usr/lib \
+            -o out/psyche-usb/lockdown-usb \
+            devices/psyche/tools/lockdown-usb.c \
+            devices/psyche/tools/lockdown-pairing.c \
+            devices/psyche/tools/lockdown-tls.c \
+            devices/psyche/tools/afc-ram.c \
+            devices/psyche/tools/screenshot-link.c \
+            devices/psyche/tools/syslog-kmsg.c \
+            out/psyche-usb/installation-inventory.o
+          ls -lh out/psyche-usb/lockdown-usb
+
+      - name: Upload lockdown-usb
+        uses: actions/upload-artifact@v4
+        with:
+          name: hakios-psyche-lockdown-usb
+          path: out/psyche-usb/lockdown-usb
+          if-no-files-found: error

@@ -8,6 +8,7 @@
 struct lockdown_tls {
 	SSL *connection;
 	X509 *client;
+	X509 *alt_client;
 	bool root_client;
 	CFStringRef id;
 	CFArrayRef pairing;

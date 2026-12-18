@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -71,6 +72,29 @@ read_approval(void)
 }
 
 static bool
+valid_id_string(CFTypeRef value)
+{
+	char text[129];
+	if (!value || CFGetTypeID(value) != CFStringGetTypeID()) {
+		return false;
+	}
+	CFIndex len = CFStringGetLength(value);
+	if (len <= 0 || len >= (CFIndex)sizeof(text)) {
+		return false;
+	}
+	if (!CFStringGetCString(value, text, sizeof(text), kCFStringEncodingASCII)) {
+		return false;
+	}
+	for (CFIndex i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)text[i];
+		if (c < 0x21 || c > 0x7e) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool
 uuid_matches(CFTypeRef proposed, CFTypeRef approved)
 {
 	char text[37], pin[37];
@@ -82,6 +106,21 @@ uuid_matches(CFTypeRef proposed, CFTypeRef approved)
 	    CFStringGetCString(approved, pin, sizeof(pin), kCFStringEncodingASCII) &&
 	    uuid_parse(text, requested_uuid) == 0 && uuid_parse(pin, approved_uuid) == 0 &&
 	    uuid_compare(requested_uuid, approved_uuid) == 0 && !uuid_is_null(requested_uuid);
+}
+
+static bool
+id_matches(CFTypeRef proposed, CFTypeRef approved)
+{
+	if (uuid_matches(proposed, approved)) {
+		return true;
+	}
+	char text[129], pin[129];
+	if (!valid_id_string(proposed) || !valid_id_string(approved)) {
+		return false;
+	}
+	return CFStringGetCString(proposed, text, sizeof(text), kCFStringEncodingASCII) &&
+	    CFStringGetCString(approved, pin, sizeof(pin), kCFStringEncodingASCII) &&
+	    strcasecmp(text, pin) == 0;
 }
 
 static SecCertificateRef
@@ -190,9 +229,9 @@ chain_valid(SecCertificateRef leaf, SecCertificateRef root, CFDataRef leaf_der, 
 	    SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess &&
 	    SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess &&
 	    SecTrustEvaluateWithError(trust, &failure);
-	/* libimobiledevice generates empty-Subject certs rejected by SecTrust on iOS 16.5. */
-	if (!verified && allow_empty_subject && failure &&
-	    CFErrorGetCode(failure) == errSecInvalidSubjectName) {
+	/* libimobiledevice / Windows MobileDevice certs may fail SecTrust on iOS 16.5
+	 * (empty Subject, missing EKU, or boot clock skew); fall back to OpenSSL X509_verify. */
+	if (!verified && allow_empty_subject) {
 		verified = verify_x509_signature(leaf_der, root_der);
 	}
 	if (!verified && failure) {
@@ -228,46 +267,42 @@ lockdown_pair_authorized(struct lockdown_pairing *state, CFDictionaryRef request
 	CFDataRef host = CFArrayGetValueAtIndex(record, PAIR_HOST);
 	bool root_client = false;
 	bool permitted = false;
+	bool autopair = false;
 	if (approved) {
 		CFTypeRef role = CFDictionaryGetValue(approved, CFSTR("TLSClientCertificate"));
 		root_client = role && CFEqual(role, CFSTR("RootCertificate"));
 		permitted = (!role || root_client || CFEqual(role, CFSTR("HostCertificate"))) &&
-		    uuid_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
-		    uuid_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID"))) &&
+		    id_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
+		    id_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID"))) &&
 		    pin_matches(root, CFDictionaryGetValue(approved, CFSTR("RootCertificateSHA256"))) &&
 		    pin_matches(host, CFDictionaryGetValue(approved, CFSTR("HostCertificateSHA256")));
 		CFRelease(approved);
 	} else if (auto_pair_enabled()) {
-		/* Stock libimobiledevice/i4Tools clients authenticate TLS with RootCertificate. */
+		/* Stock libimobiledevice uses RootCertificate; Apple MobileDevice.dll / i4Tools uses HostCertificate. */
 		root_client = true;
+		autopair = true;
 		permitted = true;
 	}
 	if (!permitted) {
 		lockdown_pair_clear(state);
 		return false;
 	}
-	if (request && (!uuid_matches(CFDictionaryGetValue(request, CFSTR("HostID")), host_id) ||
-	    !uuid_matches(CFDictionaryGetValue(request, CFSTR("SystemBUID")), buid))) {
-		return false;
+	if (request) {
+		CFTypeRef req_host = CFDictionaryGetValue(request, CFSTR("HostID"));
+		CFTypeRef req_buid = CFDictionaryGetValue(request, CFSTR("SystemBUID"));
+		if (!id_matches(req_host, host_id) ||
+		    ((req_buid || !autopair) && !id_matches(req_buid, buid))) {
+			return false;
+		}
 	}
 	if (certs) {
 		*certs = (struct lockdown_certificates){
 			.root = root, .client = root_client ? root : host,
+			.alt_client = autopair ? host : NULL,
 			.device = CFArrayGetValueAtIndex(record, PAIR_DEVICE), .root_client = root_client,
 		};
 	}
 	return true;
-}
-
-static bool
-valid_uuid_string(CFTypeRef value)
-{
-	char text[37];
-	uuid_t parsed;
-	return value && CFGetTypeID(value) == CFStringGetTypeID() &&
-	    CFStringGetLength(value) == 36 &&
-	    CFStringGetCString(value, text, sizeof(text), kCFStringEncodingASCII) &&
-	    uuid_parse(text, parsed) == 0 && !uuid_is_null(parsed);
 }
 
 CFStringRef
@@ -288,9 +323,9 @@ lockdown_pair_request(struct lockdown_pairing *state, CFDictionaryRef request, S
 	CFTypeRef host_id = CFDictionaryGetValue(record, CFSTR("HostID"));
 	CFTypeRef buid = CFDictionaryGetValue(record, CFSTR("SystemBUID"));
 	bool ids_ok = approved ?
-	    (uuid_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
-	     uuid_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID")))) :
-	    (valid_uuid_string(host_id) && valid_uuid_string(buid));
+	    (id_matches(host_id, CFDictionaryGetValue(approved, CFSTR("HostID"))) &&
+	     id_matches(buid, CFDictionaryGetValue(approved, CFSTR("SystemBUID")))) :
+	    (valid_id_string(host_id) && valid_id_string(buid));
 	if (!ids_ok) {
 		if (approved) CFRelease(approved);
 		return CFSTR("InvalidHostID");

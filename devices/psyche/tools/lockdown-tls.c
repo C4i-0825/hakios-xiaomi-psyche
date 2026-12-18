@@ -32,19 +32,30 @@ decode_certificate(CFDataRef data)
 	return d2i_X509(NULL, &cursor, CFDataGetLength(data));
 }
 
-static int
-verify_client(X509_STORE_CTX *store, void *client)
+static bool
+cert_digest_matches(X509 *expected, X509 *peer_cert)
 {
+	if (!expected || !peer_cert) return false;
+	unsigned char approved[EVP_MAX_MD_SIZE], peer[EVP_MAX_MD_SIZE];
+	unsigned int approved_size, peer_size;
+	return X509_digest(expected, EVP_sha256(), approved, &approved_size) &&
+	    X509_digest(peer_cert, EVP_sha256(), peer, &peer_size) &&
+	    approved_size == peer_size && CRYPTO_memcmp(approved, peer, peer_size) == 0;
+}
+
+static int
+verify_client(X509_STORE_CTX *store, void *arg)
+{
+	struct lockdown_tls *tls = arg;
 	if (X509_verify_cert(store) != 1) {
 		log_tls_error("verify_client", 0, X509_STORE_CTX_get_error(store));
 		return 0;
 	}
-	unsigned char approved[EVP_MAX_MD_SIZE], peer[EVP_MAX_MD_SIZE];
-	unsigned int approved_size, peer_size;
-	if (!X509_digest(client, EVP_sha256(), approved, &approved_size) ||
-	    !X509_digest(X509_STORE_CTX_get0_cert(store), EVP_sha256(), peer, &peer_size) ||
-	    approved_size != peer_size || CRYPTO_memcmp(approved, peer, peer_size) != 0) {
+	X509 *peer_cert = X509_STORE_CTX_get0_cert(store);
+	if (!cert_digest_matches(tls->client, peer_cert) &&
+	    !cert_digest_matches(tls->alt_client, peer_cert)) {
 		X509_STORE_CTX_set_error(store, X509_V_ERR_CERT_REJECTED);
+		log_tls_error("verify_client_pin", 0, X509_V_ERR_CERT_REJECTED);
 		return 0;
 	}
 	return 1;
@@ -55,6 +66,7 @@ lockdown_tls_clear(struct lockdown_tls *tls)
 {
 	SSL_free(tls->connection);
 	X509_free(tls->client);
+	X509_free(tls->alt_client);
 	if (tls->id) CFRelease(tls->id);
 	if (tls->pairing) CFRelease(tls->pairing);
 	if (tls->plaintext) {
@@ -63,6 +75,7 @@ lockdown_tls_clear(struct lockdown_tls *tls)
 	}
 	tls->connection = NULL;
 	tls->client = NULL;
+	tls->alt_client = NULL;
 	tls->id = NULL;
 	tls->pairing = NULL;
 	tls->plaintext = NULL;
@@ -80,6 +93,7 @@ lockdown_tls_start(struct lockdown_tls *tls, const struct lockdown_certificates 
 	X509 *root = decode_certificate(certs->root);
 	X509 *device = decode_certificate(certs->device);
 	tls->client = decode_certificate(certs->client);
+	tls->alt_client = certs->alt_client ? decode_certificate(certs->alt_client) : NULL;
 	tls->root_client = certs->root_client;
 	CFDataRef key_data = key ? SecKeyCopyExternalRepresentation(key, NULL) : NULL;
 	const unsigned char *cursor = key_data ? CFDataGetBytePtr(key_data) : NULL;
@@ -111,7 +125,7 @@ lockdown_tls_start(struct lockdown_tls *tls, const struct lockdown_certificates 
 		SSL_CTX_set_options(context, SSL_OP_NO_TICKET | SSL_OP_NO_RENEGOTIATION);
 		SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
 		SSL_CTX_set_verify(context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
-		SSL_CTX_set_cert_verify_callback(context, verify_client, tls->client);
+		SSL_CTX_set_cert_verify_callback(context, verify_client, tls);
 		tls->connection = SSL_new(context);
 	}
 	SSL_CTX_free(context);

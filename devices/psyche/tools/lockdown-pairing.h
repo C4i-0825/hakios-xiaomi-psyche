@@ -10,7 +10,7 @@ struct lockdown_pairing {
 };
 
 struct lockdown_certificates {
-	CFDataRef root, client, device;
+	CFDataRef root, client, alt_client, device;
 	bool root_client;
 };
 
