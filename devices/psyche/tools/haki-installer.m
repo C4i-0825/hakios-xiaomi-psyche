@@ -1,116 +1,223 @@
-/* Native on-device local IPA installer for HakiOS (zero certificate, zero PC). */
+/* Native on-device local IPA installer for HakiOS (zero certificate, zero PC, built-in file scanner). */
 #import <UIKit/UIKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <netinet/in.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-@interface HakiInstallerVC : UIViewController <UIDocumentPickerDelegate>
+@interface HakiInstallerVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UILabel *statusLabel;
-@property (nonatomic, strong) UIButton *pickButton;
+@property (nonatomic, strong) UIButton *scanButton;
+@property (nonatomic, strong) UIButton *pathButton;
+@property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
-- (void)installIPAFromURL:(NSURL *)url;
+@property (nonatomic, strong) NSMutableArray<NSString *> *ipaPaths;
+- (void)installIPAFromPath:(NSString *)path;
 @end
+
+static void
+scan_dir_for_ipa(const char *dirPath, int depth, NSMutableArray<NSString *> *results)
+{
+	if (depth <= 0 || results.count >= 200) return;
+	DIR *d = opendir(dirPath);
+	if (!d) return;
+	struct dirent *ent;
+	while ((ent = readdir(d)) != NULL) {
+		if (ent->d_name[0] == '.') continue;
+		char child[1024];
+		int n = snprintf(child, sizeof(child), "%s/%s", dirPath, ent->d_name);
+		if (n <= 0 || (size_t)n >= sizeof(child)) continue;
+		struct stat st;
+		if (lstat(child, &st) != 0) continue;
+		if (S_ISDIR(st.st_mode)) {
+			if (strcmp(ent->d_name, "Caches") == 0 || strcmp(ent->d_name, "Library") == 0 && depth < 3) continue;
+			scan_dir_for_ipa(child, depth - 1, results);
+		} else if (S_ISREG(st.st_mode)) {
+			size_t len = strlen(ent->d_name);
+			if (len > 4 && strcasecmp(ent->d_name + len - 4, ".ipa") == 0) {
+				[results addObject:[NSString stringWithUTF8String:child]];
+			}
+		}
+	}
+	closedir(d);
+}
 
 @implementation HakiInstallerVC
 
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.view.backgroundColor = [UIColor systemBackgroundColor];
+	self.ipaPaths = [NSMutableArray array];
 
 	UILabel *title = [[UILabel alloc] init];
 	title.text = @"IPA 安装器";
-	title.font = [UIFont boldSystemFontOfSize:30];
+	title.font = [UIFont boldSystemFontOfSize:26];
 	title.textAlignment = NSTextAlignmentCenter;
 	title.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:title];
 
 	UILabel *sub = [[UILabel alloc] init];
 	sub.text = @"HakiOS 本地免签名直装 · 自动持久化";
-	sub.font = [UIFont systemFontOfSize:15];
+	sub.font = [UIFont systemFontOfSize:13];
 	sub.textColor = [UIColor secondaryLabelColor];
 	sub.textAlignment = NSTextAlignmentCenter;
 	sub.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:sub];
 
-	self.pickButton = [UIButton buttonWithType:UIButtonTypeSystem];
-	[self.pickButton setTitle:@"选择本地 .ipa 文件安装" forState:UIControlStateNormal];
-	self.pickButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
-	self.pickButton.backgroundColor = [UIColor systemBlueColor];
-	[self.pickButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-	self.pickButton.layer.cornerRadius = 14;
-	self.pickButton.translatesAutoresizingMaskIntoConstraints = NO;
-	[self.pickButton addTarget:self action:@selector(pickTapped) forControlEvents:UIControlEventTouchUpInside];
-	[self.view addSubview:self.pickButton];
+	self.scanButton = [UIButton buttonWithType:UIButtonTypeSystem];
+	[self.scanButton setTitle:@"刷新扫描本机 .ipa" forState:UIControlStateNormal];
+	self.scanButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+	self.scanButton.backgroundColor = [UIColor systemBlueColor];
+	[self.scanButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+	self.scanButton.layer.cornerRadius = 10;
+	self.scanButton.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.scanButton addTarget:self action:@selector(rescanTapped) forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:self.scanButton];
 
-	self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+	self.pathButton = [UIButton buttonWithType:UIButtonTypeSystem];
+	[self.pathButton setTitle:@"输入路径" forState:UIControlStateNormal];
+	self.pathButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+	self.pathButton.backgroundColor = [UIColor secondarySystemFillColor];
+	[self.pathButton setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
+	self.pathButton.layer.cornerRadius = 10;
+	self.pathButton.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.pathButton addTarget:self action:@selector(manualPathTapped) forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:self.pathButton];
+
+	self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
 	self.spinner.hidesWhenStopped = YES;
 	self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:self.spinner];
 
 	self.statusLabel = [[UILabel alloc] init];
-	self.statusLabel.text = @"支持从「文件」直接选择 .ipa，或在 Safari / iPA商店 中点击「共享 → IPA 安装器」。\n\n提示：仅支持已砸壳或开源 .ipa（cryptid = 0）。";
-	self.statusLabel.font = [UIFont systemFontOfSize:14];
+	self.statusLabel.text = @"正在扫描本机下载的 .ipa 文件...";
+	self.statusLabel.font = [UIFont systemFontOfSize:13];
 	self.statusLabel.textColor = [UIColor secondaryLabelColor];
 	self.statusLabel.textAlignment = NSTextAlignmentCenter;
 	self.statusLabel.numberOfLines = 0;
 	self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:self.statusLabel];
 
+	self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+	self.tableView.dataSource = self;
+	self.tableView.delegate = self;
+	self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:self.tableView];
+
 	[NSLayoutConstraint activateConstraints:@[
 		[title.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-		[title.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:70],
+		[title.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16],
 		[sub.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-		[sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:10],
-		[self.pickButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-		[self.pickButton.topAnchor constraintEqualToAnchor:sub.bottomAnchor constant:48],
-		[self.pickButton.widthAnchor constraintEqualToConstant:280],
-		[self.pickButton.heightAnchor constraintEqualToConstant:54],
+		[sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:4],
+		[self.scanButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+		[self.scanButton.topAnchor constraintEqualToAnchor:sub.bottomAnchor constant:14],
+		[self.scanButton.heightAnchor constraintEqualToConstant:44],
+		[self.pathButton.leadingAnchor constraintEqualToAnchor:self.scanButton.trailingAnchor constant:10],
+		[self.pathButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+		[self.pathButton.topAnchor constraintEqualToAnchor:self.scanButton.topAnchor],
+		[self.pathButton.widthAnchor constraintEqualToConstant:96],
+		[self.pathButton.heightAnchor constraintEqualToConstant:44],
 		[self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-		[self.spinner.topAnchor constraintEqualToAnchor:self.pickButton.bottomAnchor constant:24],
-		[self.statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:28],
-		[self.statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-28],
-		[self.statusLabel.topAnchor constraintEqualToAnchor:self.spinner.bottomAnchor constant:16],
+		[self.spinner.topAnchor constraintEqualToAnchor:self.scanButton.bottomAnchor constant:8],
+		[self.statusLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+		[self.statusLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+		[self.statusLabel.topAnchor constraintEqualToAnchor:self.spinner.bottomAnchor constant:4],
+		[self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+		[self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+		[self.tableView.topAnchor constraintEqualToAnchor:self.statusLabel.bottomAnchor constant:8],
+		[self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 	]];
+
+	[self rescanTapped];
 }
 
-- (void)pickTapped {
-	UTType *ipaType = [UTType typeWithFilenameExtension:@"ipa"];
-	NSArray<UTType *> *types = ipaType ? @[ipaType, UTTypeData, UTTypeItem] : @[UTTypeData, UTTypeItem];
-	UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
-	picker.delegate = self;
-	picker.allowsMultipleSelection = NO;
-	[self presentViewController:picker animated:YES completion:nil];
+- (void)rescanTapped {
+	self.scanButton.enabled = NO;
+	[self.spinner startAnimating];
+	self.statusLabel.textColor = [UIColor secondaryLabelColor];
+	self.statusLabel.text = @"正在扫描本机 .ipa 文件...";
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSMutableArray<NSString *> *found = [NSMutableArray array];
+		const char *roots[] = {
+			"/private/var/mobile/Downloads",
+			"/private/var/mobile/Documents",
+			"/private/var/mobile/Media/Downloads",
+			"/private/var/mobile/Containers/Shared/AppGroup",
+			"/private/var/mobile/Containers/Data/Application",
+			"/private/var/tmp",
+			NULL
+		};
+		for (int i = 0; roots[i]; i++) {
+			scan_dir_for_ipa(roots[i], 5, found);
+		}
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[self.spinner stopAnimating];
+			self.scanButton.enabled = YES;
+			self.ipaPaths = found;
+			[self.tableView reloadData];
+			if (found.count == 0) {
+				self.statusLabel.text = @"未扫描到 .ipa 文件。\n请先用 Safari / iPA商店 下载 .ipa，再点「刷新扫描」或「共享 → IPA安装器」。";
+			} else {
+				self.statusLabel.text = [NSString stringWithFormat:@"找到 %lu 个本地 .ipa，点击任意一项即可直接安装：", (unsigned long)found.count];
+			}
+		});
+	});
 }
 
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-	if (urls.count > 0) {
-		[self installIPAFromURL:urls.firstObject];
+- (void)manualPathTapped {
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"手动输入 IPA 路径"
+		message:@"输入本机 .ipa 完整路径" preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+		tf.placeholder = @"/var/mobile/Downloads/app.ipa";
+	}];
+	[alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		NSString *p = alert.textFields.firstObject.text;
+		if (p.length > 0) [self installIPAFromPath:p];
+	}]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+	return (NSInteger)self.ipaPaths.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ipa"];
+	if (!cell) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ipa"];
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 	}
+	NSString *path = self.ipaPaths[(NSUInteger)indexPath.row];
+	struct stat st;
+	double mb = 0;
+	if (stat(path.fileSystemRepresentation, &st) == 0) {
+		mb = (double)st.st_size / (1024.0 * 1024.0);
+	}
+	cell.textLabel.text = path.lastPathComponent;
+	cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+	cell.detailTextLabel.text = [NSString stringWithFormat:@"%.1f MB · %@", mb, path.stringByDeletingLastPathComponent];
+	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+	return cell;
 }
 
-- (void)installIPAFromURL:(NSURL *)url {
-	if (!url) return;
-	self.pickButton.enabled = NO;
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+	NSString *path = self.ipaPaths[(NSUInteger)indexPath.row];
+	[self installIPAFromPath:path];
+}
+
+- (void)installIPAFromPath:(NSString *)path {
+	if (!path || path.length == 0) return;
+	self.scanButton.enabled = NO;
 	[self.spinner startAnimating];
 	self.statusLabel.textColor = [UIColor labelColor];
-	self.statusLabel.text = [NSString stringWithFormat:@"正在安装：%@\n解压、注册并持久化中，请稍候...", url.lastPathComponent];
+	self.statusLabel.text = [NSString stringWithFormat:@"正在安装：%@\n解压、注册并持久化中，请稍候...", path.lastPathComponent];
 
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		BOOL scoped = [url startAccessingSecurityScopedResource];
-		NSString *tmpPath = @"/private/var/tmp/haki-local-install.ipa";
-		NSFileManager *fm = [NSFileManager defaultManager];
-		[fm removeItemAtPath:tmpPath error:nil];
-		NSError *copyErr = nil;
-		BOOL copied = [fm copyItemAtPath:url.path toPath:tmpPath error:&copyErr];
-		if (scoped) [url stopAccessingSecurityScopedResource];
-
-		NSString *sendPath = copied ? tmpPath : url.path;
-		if (copied) chmod(tmpPath.fileSystemRepresentation, 0644);
-
 		NSString *resultText = nil;
 		BOOL ok = NO;
 		int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -125,7 +232,7 @@
 			if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
 				resultText = @"安装失败：本地安装服务未就绪（127.0.0.1:62099）";
 			} else {
-				NSString *line = [sendPath stringByAppendingString:@"\n"];
+				NSString *line = [path stringByAppendingString:@"\n"];
 				const char *cstr = line.UTF8String;
 				(void)write(fd, cstr, strlen(cstr));
 				char rbuf[512];
@@ -135,7 +242,7 @@
 					NSString *resp = [[NSString stringWithUTF8String:rbuf] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 					if ([resp hasPrefix:@"OK:"]) {
 						ok = YES;
-						resultText = [NSString stringWithFormat:@"安装成功：%@\n已自动写入持久化存储，返回桌面即可看到图标！", [resp substringFromIndex:3]];
+						resultText = [NSString stringWithFormat:@"安装成功：%@\n已自动写入持久化存储，返回桌面即可打开！", [resp substringFromIndex:3]];
 					} else {
 						resultText = [NSString stringWithFormat:@"安装失败：%@", resp];
 					}
@@ -145,11 +252,10 @@
 			}
 			close(fd);
 		}
-		if (copied) [fm removeItemAtPath:tmpPath error:nil];
 
 		dispatch_async(dispatch_get_main_queue(), ^{
 			[self.spinner stopAnimating];
-			self.pickButton.enabled = YES;
+			self.scanButton.enabled = YES;
 			self.statusLabel.textColor = ok ? [UIColor systemGreenColor] : [UIColor systemRedColor];
 			self.statusLabel.text = resultText;
 		});
@@ -175,7 +281,7 @@
 
 - (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {
 	if (url.isFileURL) {
-		[self.vc installIPAFromURL:url];
+		[self.vc installIPAFromPath:url.path];
 		return YES;
 	}
 	return NO;
