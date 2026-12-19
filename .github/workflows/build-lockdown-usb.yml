@@ -107,6 +107,10 @@ jobs:
             <key>UIApplicationSupportsIndirectInputEvents</key><true/>
             <key>LSSupportsOpeningDocumentsInPlace</key><false/>
             <key>UISupportsDocumentBrowser</key><false/>
+            <key>NSAppTransportSecurity</key>
+            <dict>
+              <key>NSAllowsArbitraryLoads</key><true/>
+            </dict>
             <key>CFBundleDocumentTypes</key>
             <array>
               <dict>

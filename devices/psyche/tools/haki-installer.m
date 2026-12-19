@@ -8,9 +8,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-@interface HakiInstallerVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@interface HakiInstallerVC : UIViewController <UITableViewDataSource, UITableViewDelegate, NSURLSessionDownloadDelegate>
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIButton *scanButton;
+@property (nonatomic, strong) UIButton *urlButton;
 @property (nonatomic, strong) UIButton *pathButton;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -68,8 +69,8 @@ scan_dir_for_ipa(const char *dirPath, int depth, NSMutableArray<NSString *> *res
 	[self.view addSubview:sub];
 
 	self.scanButton = [UIButton buttonWithType:UIButtonTypeSystem];
-	[self.scanButton setTitle:@"刷新扫描本机 .ipa" forState:UIControlStateNormal];
-	self.scanButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+	[self.scanButton setTitle:@"刷新扫描" forState:UIControlStateNormal];
+	self.scanButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
 	self.scanButton.backgroundColor = [UIColor systemBlueColor];
 	[self.scanButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
 	self.scanButton.layer.cornerRadius = 10;
@@ -77,9 +78,19 @@ scan_dir_for_ipa(const char *dirPath, int depth, NSMutableArray<NSString *> *res
 	[self.scanButton addTarget:self action:@selector(rescanTapped) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:self.scanButton];
 
+	self.urlButton = [UIButton buttonWithType:UIButtonTypeSystem];
+	[self.urlButton setTitle:@"网址直装" forState:UIControlStateNormal];
+	self.urlButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+	self.urlButton.backgroundColor = [UIColor systemGreenColor];
+	[self.urlButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+	self.urlButton.layer.cornerRadius = 10;
+	self.urlButton.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.urlButton addTarget:self action:@selector(urlDownloadTapped) forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:self.urlButton];
+
 	self.pathButton = [UIButton buttonWithType:UIButtonTypeSystem];
 	[self.pathButton setTitle:@"输入路径" forState:UIControlStateNormal];
-	self.pathButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+	self.pathButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
 	self.pathButton.backgroundColor = [UIColor secondarySystemFillColor];
 	[self.pathButton setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
 	self.pathButton.layer.cornerRadius = 10;
@@ -115,10 +126,14 @@ scan_dir_for_ipa(const char *dirPath, int depth, NSMutableArray<NSString *> *res
 		[self.scanButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
 		[self.scanButton.topAnchor constraintEqualToAnchor:sub.bottomAnchor constant:14],
 		[self.scanButton.heightAnchor constraintEqualToConstant:44],
-		[self.pathButton.leadingAnchor constraintEqualToAnchor:self.scanButton.trailingAnchor constant:10],
+		[self.urlButton.leadingAnchor constraintEqualToAnchor:self.scanButton.trailingAnchor constant:8],
+		[self.urlButton.topAnchor constraintEqualToAnchor:self.scanButton.topAnchor],
+		[self.urlButton.widthAnchor constraintEqualToAnchor:self.scanButton.widthAnchor],
+		[self.urlButton.heightAnchor constraintEqualToConstant:44],
+		[self.pathButton.leadingAnchor constraintEqualToAnchor:self.urlButton.trailingAnchor constant:8],
 		[self.pathButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
 		[self.pathButton.topAnchor constraintEqualToAnchor:self.scanButton.topAnchor],
-		[self.pathButton.widthAnchor constraintEqualToConstant:96],
+		[self.pathButton.widthAnchor constraintEqualToAnchor:self.scanButton.widthAnchor],
 		[self.pathButton.heightAnchor constraintEqualToConstant:44],
 		[self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
 		[self.spinner.topAnchor constraintEqualToAnchor:self.scanButton.bottomAnchor constant:8],
@@ -165,6 +180,73 @@ scan_dir_for_ipa(const char *dirPath, int depth, NSMutableArray<NSString *> *res
 			}
 		});
 	});
+}
+
+- (void)urlDownloadTapped {
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"从网址下载并安装 IPA"
+		message:@"输入 http:// 或 https:// 的 .ipa 直链（支持局域网高速下载）" preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+		tf.placeholder = @"http://192.168.10.58:8088/bilibili.ipa";
+		tf.keyboardType = UIKeyboardTypeURL;
+	}];
+	[alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"下载安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		NSURL *u = [NSURL URLWithString:text];
+		if (!u) return;
+		self.scanButton.enabled = NO;
+		self.urlButton.enabled = NO;
+		[self.spinner startAnimating];
+		self.statusLabel.textColor = [UIColor labelColor];
+		self.statusLabel.text = [NSString stringWithFormat:@"正在连接下载：%@", text];
+		NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+		NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:[NSOperationQueue mainQueue]];
+		[[sess downloadTaskWithURL:u] resume];
+	}]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+    didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)expected {
+	if (expected > 0) {
+		double pct = (double)total * 100.0 / (double)expected;
+		self.statusLabel.text = [NSString stringWithFormat:@"正在高速下载：%.1f / %.1f MB (%.0f%%)",
+		    (double)total / 1048576.0, (double)expected / 1048576.0, pct];
+	} else {
+		self.statusLabel.text = [NSString stringWithFormat:@"正在高速下载：%.1f MB", (double)total / 1048576.0];
+	}
+}
+
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+    didFinishDownloadingToURL:(NSURL *)location {
+	NSString *dst = @"/private/var/tmp/haki-dl.ipa";
+	NSFileManager *fm = [NSFileManager defaultManager];
+	[fm removeItemAtPath:dst error:nil];
+	NSError *err = nil;
+	BOOL ok = [fm moveItemAtURL:location toURL:[NSURL fileURLWithPath:dst] error:&err];
+	[session finishTasksAndInvalidate];
+	if (!ok) {
+		[self.spinner stopAnimating];
+		self.scanButton.enabled = YES;
+		self.urlButton.enabled = YES;
+		self.statusLabel.textColor = [UIColor systemRedColor];
+		self.statusLabel.text = [NSString stringWithFormat:@"保存下载文件失败：%@", err.localizedDescription];
+		return;
+	}
+	chmod(dst.fileSystemRepresentation, 0644);
+	self.urlButton.enabled = YES;
+	[self installIPAFromPath:dst];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+	if (error) {
+		[session finishTasksAndInvalidate];
+		[self.spinner stopAnimating];
+		self.scanButton.enabled = YES;
+		self.urlButton.enabled = YES;
+		self.statusLabel.textColor = [UIColor systemRedColor];
+		self.statusLabel.text = [NSString stringWithFormat:@"下载失败：%@", error.localizedDescription];
+	}
 }
 
 - (void)manualPathTapped {
