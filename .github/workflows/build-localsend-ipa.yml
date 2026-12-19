@@ -1,0 +1,50 @@
+name: Build LocalSend iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-localsend:
+    runs-on: macos-latest
+    steps:
+      - name: Clone official localsend/localsend v1.19.1
+        run: |
+          git clone --depth 1 --branch v1.19.1 https://github.com/localsend/localsend.git /tmp/localsend
+          cd /tmp/localsend
+          if [ -f support/scripts/remove_proprietary_dependencies.sh ]; then
+            sh support/scripts/remove_proprietary_dependencies.sh
+          fi
+
+      - name: Install Flutter 3.41.9
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Setup Rust iOS target
+        run: |
+          rustup target add aarch64-apple-ios
+          cd /tmp/localsend/packages/localsend_isolates
+          rustup show
+
+      - name: Build unsigned LocalSend iOS app
+        working-directory: /tmp/localsend/app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+          ls -la build/ios/iphoneos/
+
+      - name: Package LocalSend.ipa
+        run: |
+          mkdir -p /tmp/ipa-stage/Payload
+          cp -a /tmp/localsend/app/build/ios/iphoneos/Runner.app /tmp/ipa-stage/Payload/LocalSend.app
+          cd /tmp/ipa-stage
+          zip -qry /tmp/LocalSend.ipa Payload
+          ls -lh /tmp/LocalSend.ipa
+
+      - name: Upload LocalSend.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: localsend-ios-ipa
+          path: /tmp/LocalSend.ipa
+          if-no-files-found: error
