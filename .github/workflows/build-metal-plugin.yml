@@ -34,7 +34,8 @@ jobs:
         env:
           THEOS: /home/runner/theos
         run: |
-          bash tools/mk-mesa.sh
+          AIR=1 bash tools/mk-mesa.sh
+          ninja -C xnu-deps/build/mesa/build-softpipe-freedreno src/compiler/air/libair.a
           ls -lh xnu-deps/build/mesa/build-softpipe-freedreno/src/compiler/air/libair.a
 
       - name: Build hakios-metal (Adreno 650 Metal GPU backend + AIR/IR3 compiler)
