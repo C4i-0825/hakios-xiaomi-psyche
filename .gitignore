@@ -138,3 +138,6 @@ win-boot/
 
 # the kit is made by the maintainer only
 /tools/make-kit.sh
+
+# Do not commit local prebuilt UEFI/DTB binaries for psyche
+/devices/psyche/prebuilt/
