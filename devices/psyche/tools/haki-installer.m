@@ -101,7 +101,7 @@ scan_dir_for_ipa(const char *dirPath, int depth, NSMutableArray<NSString *> *res
 	self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:self.statusLabel];
 
-	self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+	self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, 0, 0) style:UITableViewStyleInsetGrouped];
 	self.tableView.dataSource = self;
 	self.tableView.delegate = self;
 	self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
