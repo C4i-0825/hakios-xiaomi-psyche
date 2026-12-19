@@ -26,7 +26,8 @@ jobs:
           cp -a "$TC_ROOT"/. "$HOME/theos/toolchain/linux/iphone/"
           curl -fsSL "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
-          THEOS="$HOME/theos" xnu-deps/setup.sh --stage1
+          mkdir -p xnu-deps/host/bin
+          ln -sf "$HOME/theos/toolchain/linux/iphone/bin/ld64" xnu-deps/host/bin/ld64
 
       - name: Cache Procursus bootstrap (for libssl.3.dylib)
         uses: actions/cache@v4
