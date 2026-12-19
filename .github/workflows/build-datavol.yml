@@ -1,0 +1,28 @@
+name: Build 6.21 GiB HFS+ Data Volume (sda37)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-datavol:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install hfsprogs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends hfsprogs
+
+      - name: Build sparse HFS+ data volume for 14.0 GiB sda37 (DARWIN_BLOCKS=3671035)
+        run: |
+          DARWIN_BLOCKS=3671035 python3 tools/mkdatavol.py datavol-14g.simg
+          ls -lh datavol-14g.simg
+
+      - name: Upload datavol-14g.simg
+        uses: actions/upload-artifact@v4
+        with:
+          name: hakios-psyche-datavol-14g
+          path: datavol-14g.simg
+          if-no-files-found: error
