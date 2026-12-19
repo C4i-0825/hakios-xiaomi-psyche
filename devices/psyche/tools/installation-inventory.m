@@ -7,11 +7,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <netinet/in.h>
+#include <pthread.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -766,5 +769,79 @@ installation_inventory_restore_persisted(void)
 		} @catch (NSException *exception) {
 			(void)exception;
 		}
+	}
+}
+
+static void *
+local_installer_thread(void *arg)
+{
+	(void)arg;
+	int srv = socket(AF_INET, SOCK_STREAM, 0);
+	if (srv < 0) return NULL;
+	int one = 1;
+	(void)setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	struct sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = htons(62099);
+	if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(srv, 4) != 0) {
+		close(srv);
+		return NULL;
+	}
+	for (;;) {
+		int cli = accept(srv, NULL, NULL);
+		if (cli < 0) {
+			if (errno == EINTR) continue;
+			break;
+		}
+		@autoreleasepool {
+			char buf[1024];
+			ssize_t n = read(cli, buf, sizeof(buf) - 1);
+			if (n > 0) {
+				buf[n] = '\0';
+				char *nl = strpbrk(buf, "\r\n");
+				if (nl) *nl = '\0';
+				const char *reply = "ERR:InvalidPath\n";
+				char ok_reply[300];
+				if (buf[0] == '/' && strstr(buf, "..") == NULL) {
+					NSString *app_path = extract_ipa_payload(buf);
+					if (!app_path) {
+						reply = "ERR:PackageExtractionFailed\n";
+					} else if (!sign_and_register_app(app_path)) {
+						remove_tree(app_path.fileSystemRepresentation);
+						reply = "ERR:ApplicationVerificationFailed\n";
+					} else {
+						NSString *bundle_name = app_path.lastPathComponent;
+						if (bundle_name && [bundle_name hasSuffix:@".app"]) {
+							mkdir(APPS_PERSIST_ROOT, 0755);
+							NSString *persist_dest = [NSString stringWithFormat:@"%s/%@", APPS_PERSIST_ROOT, bundle_name];
+							remove_tree(persist_dest.fileSystemRepresentation);
+							(void)[[NSFileManager defaultManager] copyItemAtPath:app_path toPath:persist_dest error:nil];
+							if (access(VAR_STORE_PATH, X_OK) == 0) {
+								pid_t spid = 0;
+								char *vs_argv[] = { (char *)VAR_STORE_PATH, (char *)"save", NULL };
+								(void)posix_spawn(&spid, VAR_STORE_PATH, NULL, NULL, vs_argv, environ);
+							}
+						}
+						snprintf(ok_reply, sizeof(ok_reply), "OK:%s\n", bundle_name ? bundle_name.UTF8String : "App");
+						reply = ok_reply;
+					}
+				}
+				(void)write_exact(cli, (const uint8_t *)reply, strlen(reply));
+			}
+		}
+		close(cli);
+	}
+	close(srv);
+	return NULL;
+}
+
+void
+installation_inventory_start_local_server(void)
+{
+	pthread_t tid;
+	if (pthread_create(&tid, NULL, local_installer_thread, NULL) == 0) {
+		pthread_detach(tid);
 	}
 }

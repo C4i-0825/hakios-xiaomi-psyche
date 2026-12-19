@@ -986,6 +986,8 @@ main(void)
 		int st = 0;
 		(void)waitpid(rpid, &st, 0);
 	}
+	/* Start localhost 127.0.0.1:62099 root helper for on-device IPA installation. */
+	installation_inventory_start_local_server();
 	CFDictionaryRef info = identity();
 	if (!info) {
 		return 1;
@@ -998,11 +1000,8 @@ main(void)
 	}
 	int fd = open(THYME_LOCKDOWN_NODE, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
-		perror(THYME_LOCKDOWN_NODE);
-		if (public_key) CFRelease(public_key);
-		if (key) CFRelease(key);
-		CFRelease(info);
-		return 1;
+		/* Keep localhost IPA installer alive even on offline boots without USB. */
+		for (;;) pause();
 	}
 	struct lockdown_pairing pairing = {0};
 	struct daemon_stream streams[THYME_USBMUX_STREAMS] = {0};

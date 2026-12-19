@@ -75,9 +75,71 @@ jobs:
             out/psyche-usb/installation-inventory.o
           ls -lh out/psyche-usb/lockdown-usb
 
-      - name: Upload lockdown-usb
+      - name: Compile HakiInstaller.app & package HakiInstaller.ipa
+        env:
+          THEOS: /home/runner/theos
+        run: |
+          source ./xnu-env.sh
+          APP="out/psyche-usb/Payload/HakiInstaller.app"
+          mkdir -p "$APP"
+          xnu-clang -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+            -miphoneos-version-min=15.0 -O2 -fobjc-arc \
+            -framework UIKit -framework Foundation -framework UniformTypeIdentifiers -lobjc \
+            -o "$APP/HakiInstaller" devices/psyche/tools/haki-installer.m
+          cat > "$APP/Info.plist" << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDisplayName</key><string>IPA安装器</string>
+            <key>CFBundleExecutable</key><string>HakiInstaller</string>
+            <key>CFBundleIdentifier</key><string>com.hakios.installer</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>HakiInstaller</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>MinimumOSVersion</key><string>15.0</string>
+            <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+            <key>LSSupportsOpeningDocumentsInPlace</key><false/>
+            <key>UISupportsDocumentBrowser</key><false/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>iOS App Archive</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                  <string>com.apple.itunes.ipa</string>
+                  <string>public.data</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+          python3 -c '
+          import os, zipfile
+          base = "out/psyche-usb"
+          with zipfile.ZipFile("out/psyche-usb/HakiInstaller.ipa", "w", zipfile.ZIP_DEFLATED) as zf:
+              for root, dirs, files in os.walk(os.path.join(base, "Payload")):
+                  for f in files:
+                      fp = os.path.join(root, f)
+                      arc = os.path.relpath(fp, base)
+                      zi = zipfile.ZipInfo(arc)
+                      zi.compress_type = zipfile.ZIP_DEFLATED
+                      mode = 0o755 if f == "HakiInstaller" else 0o644
+                      zi.external_attr = ((0o100000 | mode) << 16)
+                      zf.writestr(zi, open(fp, "rb").read())
+          '
+          ls -lh out/psyche-usb/HakiInstaller.ipa
+
+      - name: Upload lockdown-usb & HakiInstaller.ipa
         uses: actions/upload-artifact@v4
         with:
           name: hakios-psyche-lockdown-usb
-          path: out/psyche-usb/lockdown-usb
+          path: |
+            out/psyche-usb/lockdown-usb
+            out/psyche-usb/HakiInstaller.ipa
           if-no-files-found: error
