@@ -28,9 +28,7 @@ jobs:
           cp -a "$TC_ROOT"/. "$HOME/theos/toolchain/linux/iphone/"
           curl -fsSL "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
-          mkdir -p xnu-deps/host/bin
-          LD_BIN=$(find "$HOME/theos/toolchain/linux/iphone/bin" -maxdepth 1 \( -name 'ld64.lld' -o -name 'ld64' -o -name 'ld' \) | head -n1)
-          ln -sf "$LD_BIN" xnu-deps/host/bin/ld64
+          THEOS="$HOME/theos" xnu-deps/setup.sh --stage1
 
       - name: Build Mesa (with AIR/IR3 compiler archives for hakios-metal)
         env:
