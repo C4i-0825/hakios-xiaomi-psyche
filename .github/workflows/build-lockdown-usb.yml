@@ -27,7 +27,9 @@ jobs:
           curl -fsSL "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz" -o /tmp/sdk.tar.xz
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
           mkdir -p xnu-deps/host/bin
-          ln -sf "$HOME/theos/toolchain/linux/iphone/bin/ld64" xnu-deps/host/bin/ld64
+          LD_BIN=$(find "$HOME/theos/toolchain/linux/iphone/bin" -maxdepth 1 \( -name 'ld64.lld' -o -name 'ld64' -o -name 'ld' \) | head -n1)
+          echo "Using linker: $LD_BIN"
+          ln -sf "$LD_BIN" xnu-deps/host/bin/ld64
 
       - name: Cache Procursus bootstrap (for libssl.3.dylib)
         uses: actions/cache@v4
