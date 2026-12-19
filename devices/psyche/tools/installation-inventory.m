@@ -21,6 +21,8 @@ extern char **environ;
 
 #define AFC_STAGING_ROOT "/private/var/tmp/hakios-afc"
 #define APPS_INSTALL_ROOT "/var/jb/Applications"
+#define APPS_PERSIST_ROOT "/private/var/hakios_apps"
+#define VAR_STORE_PATH "/redwood/bin/var_store"
 #define LDID_PATH "/var/jb/Applications/TrollStore.app/ldid"
 #define UICACHE_PATH "/var/jb/usr/bin/uicache"
 
@@ -600,6 +602,19 @@ install_reply(NSDictionary *request, uint8_t *output, size_t capacity)
 		remove_tree(app_path.fileSystemRepresentation);
 		return reply_error(@"ApplicationVerificationFailed", output, capacity);
 	}
+	/* Mirror into /private/var/hakios_apps so var_store persists installed IPAs across reboots. */
+	NSString *bundle_name = app_path.lastPathComponent;
+	if (bundle_name && [bundle_name hasSuffix:@".app"]) {
+		mkdir(APPS_PERSIST_ROOT, 0755);
+		NSString *persist_dest = [NSString stringWithFormat:@"%s/%@", APPS_PERSIST_ROOT, bundle_name];
+		remove_tree(persist_dest.fileSystemRepresentation);
+		(void)[[NSFileManager defaultManager] copyItemAtPath:app_path toPath:persist_dest error:nil];
+		if (access(VAR_STORE_PATH, X_OK) == 0) {
+			pid_t spid = 0;
+			char *vs_argv[] = { (char *)VAR_STORE_PATH, (char *)"save", NULL };
+			(void)posix_spawn(&spid, VAR_STORE_PATH, NULL, NULL, vs_argv, environ);
+		}
+	}
 	size_t step = encode_frame(@{@"Status": @"InstallingApplication", @"PercentComplete": @50}, output, capacity);
 	if (step) {
 		size_t done = encode_frame(@{@"Status": @"Complete"}, output + step, capacity - step);
@@ -635,6 +650,16 @@ uninstall_reply(NSDictionary *request, uint8_t *output, size_t capacity)
 	char *ui_argv[] = { (char *)UICACHE_PATH, (char *)"-u", (char *)cpath, NULL };
 	(void)run_tool(UICACHE_PATH, ui_argv, NULL);
 	if (!remove_tree(cpath)) return reply_error(@"UninstallFailed", output, capacity);
+	NSString *bundle_name = found_path.lastPathComponent;
+	if (bundle_name && [bundle_name hasSuffix:@".app"]) {
+		NSString *persist_dest = [NSString stringWithFormat:@"%s/%@", APPS_PERSIST_ROOT, bundle_name];
+		remove_tree(persist_dest.fileSystemRepresentation);
+		if (access(VAR_STORE_PATH, X_OK) == 0) {
+			pid_t spid = 0;
+			char *vs_argv[] = { (char *)VAR_STORE_PATH, (char *)"save", NULL };
+			(void)posix_spawn(&spid, VAR_STORE_PATH, NULL, NULL, vs_argv, environ);
+		}
+	}
 	size_t step = encode_frame(@{@"Status": @"RemovingApplication", @"PercentComplete": @50}, output, capacity);
 	if (step) {
 		size_t done = encode_frame(@{@"Status": @"Complete"}, output + step, capacity - step);
@@ -712,6 +737,34 @@ installation_inventory_reply(CFDictionaryRef request, uint8_t *output, size_t ca
 		} @catch (NSException *exception) {
 			(void)exception;
 			return reply_error(@"LookupFailed", output, capacity);
+		}
+	}
+}
+
+void
+installation_inventory_restore_persisted(void)
+{
+	@autoreleasepool {
+		@try {
+			NSFileManager *fm = [NSFileManager defaultManager];
+			NSString *persist_root = @APPS_PERSIST_ROOT;
+			NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:persist_root error:nil];
+			if (!entries || entries.count == 0) return;
+			mkdir(APPS_INSTALL_ROOT, 0755);
+			for (NSString *entry in entries) {
+				if (![entry hasSuffix:@".app"] || !safe_relative_path(entry)) continue;
+				NSString *src = [persist_root stringByAppendingPathComponent:entry];
+				NSString *dst = [NSString stringWithFormat:@"%s/%@", APPS_INSTALL_ROOT, entry];
+				if (![fm fileExistsAtPath:dst]) {
+					if ([fm copyItemAtPath:src toPath:dst error:nil]) {
+						chmod_tree_readable(dst.fileSystemRepresentation);
+						char *ui_argv[] = { (char *)UICACHE_PATH, (char *)"-p", (char *)dst.fileSystemRepresentation, NULL };
+						(void)run_tool(UICACHE_PATH, ui_argv, NULL);
+					}
+				}
+			}
+		} @catch (NSException *exception) {
+			(void)exception;
 		}
 	}
 }

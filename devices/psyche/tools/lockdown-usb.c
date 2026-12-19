@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/statvfs.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "hakios.thyme_usbmux.h"
@@ -973,6 +974,18 @@ process_tls(struct daemon_stream *stream, struct thyme_lockdown_message *message
 int
 main(void)
 {
+	/* Restore persisted user IPAs from /private/var/hakios_apps even on PC-free offline boots. */
+	pid_t rpid = fork();
+	if (rpid == 0) {
+		if (fork() == 0) {
+			installation_inventory_restore_persisted();
+			_exit(0);
+		}
+		_exit(0);
+	} else if (rpid > 0) {
+		int st = 0;
+		(void)waitpid(rpid, &st, 0);
+	}
 	CFDictionaryRef info = identity();
 	if (!info) {
 		return 1;
